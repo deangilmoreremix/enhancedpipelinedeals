@@ -53,6 +53,22 @@ describe('duplicate warning on create', () => {
   });
 });
 
+describe('QuickCreateDeal duplicate check inputs', () => {
+  it('flags a same-title deal that has a company (title alone is enough)', async () => {
+    render(<QuickCreateDeal stageName="Qual" onCreate={jest.fn()} onClose={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText('Deal title'), { target: { value: 'Acme renewal' } });
+    fireEvent.click(screen.getByRole('button', { name: /Add/ }));
+    expect(await screen.findByRole('region', { name: 'Possible duplicates' })).toHaveTextContent('Same title');
+  });
+
+  it('passes the known company so a same-company match is labelled as such', async () => {
+    render(<QuickCreateDeal stageName="Qual" onCreate={jest.fn()} onClose={jest.fn()} company="Acme" />);
+    fireEvent.change(screen.getByLabelText('Deal title'), { target: { value: 'Acme renewal' } });
+    fireEvent.click(screen.getByRole('button', { name: /Add/ }));
+    expect(await screen.findByRole('region', { name: 'Possible duplicates' })).toHaveTextContent('Same title and company');
+  });
+});
+
 describe('DealTrashPanel', () => {
   const trashed = () => ({
     a: mk('a', { title: 'Alpha', deletedAt: new Date() }),

@@ -1,6 +1,6 @@
 import { supabase } from './supabaseService';
-import { companyFromRow, companyToRow, isRemote, listLocal, normalizeName, removeLocalCompanies, update as updateCompanyRow } from './companyService';
-import { assertRowsAffected } from '../utils/rlsError';
+import { isRemote, listLocal, normalizeName, removeLocalCompanies, update as updateCompanyRow } from './companyService';
+import { isPermissionDenied } from '../utils/rlsError';
 import type { Company } from '../types';
 import { useDealStore } from '../store/dealStore';
 import { useContactStore } from '../store/contactStore';
@@ -93,13 +93,13 @@ export interface MergeResult {
 }
 
 export class MergeError extends Error {
-  constructor(message: string, readonly partial: Partial<MergeResult> = {}) { super(message); this.name = 'MergeError'; }
+  constructor(message: string) { super(message); this.name = 'MergeError'; }
 }
 
 /**
- * Client-side merge: repoint deals + contacts to the survivor, copy missing fields onto it, soft-delete the others
- * (deleted_at). Not transactional: a failure part-way throws a MergeError that says what already happened (re-running
- * the merge is safe, every step is idempotent).
+ * Merge `loserIds` into the survivor. Connected mode is ONE `merge_companies` RPC (single transaction: deals/contacts
+ * repointed by id and by name, missing fields + custom fields copied, duplicates soft-deleted), so a failure means
+ * nothing changed. Demo / local companies use the in-memory path.
  */
 export async function mergeCompanies(survivorId: string, loserIds: string[]): Promise<MergeResult> {
   const losers = [...new Set(loserIds)].filter(id => id !== survivorId);
@@ -108,48 +108,17 @@ export async function mergeCompanies(survivorId: string, loserIds: string[]): Pr
 }
 
 async function mergeRemote(survivorId: string, loserIds: string[]): Promise<MergeResult> {
-  const ids = [survivorId, ...loserIds];
-  const { data: rows, error: readErr } = await supabase.from('companies').select('*').in('id', ids).is('deleted_at', null);
-  if (readErr) throw readErr;
-  const all = (rows ?? []).map(companyFromRow);
-  const survivor = all.find(c => c.id === survivorId);
-  if (!survivor) throw new MergeError('The surviving company no longer exists');
-  const losers = all.filter(c => c.id !== survivorId);
-  if (losers.length === 0) throw new MergeError('The other companies were already merged or deleted');
-  const lostIds = losers.map(l => l.id);
-  const { patch, filled } = planMerge(survivor, losers);
-  const done: Partial<MergeResult> = { survivorId, filled };
-
-  try {
-    const relink = async (table: 'deals' | 'contacts') => {
-      const target = { company_id: survivorId, company: survivor.name };
-      const byId = await supabase.from(table).update(target).in('company_id', lostIds).select('id');
-      if (byId.error) throw byId.error;
-      const names = [...new Set(losers.map(l => l.name))];
-      const byName = await supabase.from(table).update(target).is('company_id', null).in('company', names).select('id');
-      if (byName.error) throw byName.error;
-      return (byId.data?.length ?? 0) + (byName.data?.length ?? 0);
-    };
-    done.relinkedDeals = await relink('deals');
-    done.relinkedContacts = await relink('contacts');
-
-    if (Object.keys(patch).length > 0) {
-      const res = await supabase.from('companies').update({ ...companyToRow(patch), updated_at: new Date().toISOString() }).eq('id', survivorId).select('id');
-      if (res.error) throw res.error;
-      assertRowsAffected(res.data);
-    }
-
-    const del = await supabase.from('companies').update({ deleted_at: new Date().toISOString() }).in('id', lostIds).select('id');
-    if (del.error) throw del.error;
-    assertRowsAffected(del.data);
-    if ((del.data?.length ?? 0) < lostIds.length) {
-      throw new Error(`Only ${del.data?.length ?? 0} of ${lostIds.length} duplicate companies could be removed`);
-    }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'Merge failed';
-    throw new MergeError(`${msg}. Deals/contacts already moved to the survivor stay there; run the merge again to finish.`, done);
+  const { data, error } = await supabase.rpc('merge_companies', { p_keep: survivorId, p_merge_ids: loserIds });
+  if (error) {
+    if (isPermissionDenied(error)) throw error; // the caller toasts the permission message
+    const msg = error.message || 'Merge failed';
+    throw new MergeError(error.code === 'P0002' ? `${msg}. They may already have been merged or deleted; nothing was changed.` : `${msg}. Nothing was changed.`);
   }
-  return { survivorId, mergedIds: lostIds, filled, relinkedDeals: done.relinkedDeals ?? 0, relinkedContacts: done.relinkedContacts ?? 0 };
+  const r = (data ?? {}) as { merged?: number; deals?: number; contacts?: number };
+  return {
+    survivorId, mergedIds: loserIds, filled: [],
+    relinkedDeals: Number(r.deals ?? 0), relinkedContacts: Number(r.contacts ?? 0),
+  };
 }
 
 async function mergeLocal(survivorId: string, loserIds: string[]): Promise<MergeResult> {

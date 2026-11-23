@@ -3,12 +3,14 @@ import { chain } from '../test-utils/chain';
 
 let mockResults: Record<string, { data?: any; error?: any }> = {};
 let mockCalls: Array<{ table: string; c: any }> = [];
+const mockRpc = jest.fn<(...a: unknown[]) => Promise<{ data: any; error: any }>>();
 const mockFrom = (t: string) => { const c = chain(mockResults[t] ?? { data: [], error: null }); mockCalls.push({ table: t, c }); return c; };
 
 jest.mock('../lib/core/supabaseClient', () => ({
   isSupabaseConfigured: true,
   supabase: {
     from: (t: string) => mockFrom(t),
+    rpc: (...a: unknown[]) => mockRpc(...a),
     auth: { getSession: () => Promise.resolve({ data: { session: { user: { id: 'user-1' } } } }) },
   },
 }));
@@ -16,7 +18,7 @@ jest.mock('../config/demoMode', () => ({ isDemoMode: () => false }));
 
 import {
   DealTask, DEFAULT_TASK_FILTERS, createTask, deleteTask, filterTasks, isOverdue, listTasks, normalizeStatus, sortTasks,
-  updateTask, setTaskTargets, __resetLocalTasks,
+  updateTask, setTaskTargets, __resetLocalTasks, reorderTasks,
 } from '../services/dealTasksService';
 
 const DEAL = '11111111-1111-4111-8111-111111111111';
@@ -25,7 +27,7 @@ const USER = '33333333-3333-4333-8333-333333333333';
 const ops = (table: string) => mockCalls.filter(x => x.table === table).flatMap(x => x.c.calls as Array<[string, any[]]>);
 const row = (over: Record<string, unknown> = {}) => ({ id: 't1', deal_id: DEAL, title: 'Call', status: 'todo', due_date: null, created_at: '2026-01-01T00:00:00Z', ...over });
 
-beforeEach(() => { mockResults = {}; mockCalls = []; __resetLocalTasks(); });
+beforeEach(() => { mockResults = {}; mockCalls = []; mockRpc.mockReset(); __resetLocalTasks(); });
 
 const mk = (over: Partial<DealTask>): DealTask => ({
   id: 'x', dealId: 'd', title: 't', dueDate: null, notes: null, status: 'todo', assigneeId: null,
@@ -143,5 +145,26 @@ describe('dealTasksService (local)', () => {
     await deleteTask('deal-a', t.id);
     expect(await listTasks('deal-a')).toEqual([]);
     expect(mockCalls).toHaveLength(0);
+  });
+});
+
+describe('reorderTasks (atomic column write)', () => {
+  const T1 = '44444444-4444-4444-8444-444444444441';
+  const T2 = '44444444-4444-4444-8444-444444444442';
+  it('makes ONE reorder_tasks RPC with the deduped order and no table writes', async () => {
+    mockRpc.mockResolvedValue({ data: 2, error: null });
+    expect(await reorderTasks('in_progress', [T2, T1, T2])).toBe(2);
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(mockRpc).toHaveBeenCalledWith('reorder_tasks', { p_status: 'in_progress', p_ids: [T2, T1] });
+    expect(mockCalls).toHaveLength(0);
+  });
+  it('surfaces a failed call (the database rolled everything back)', async () => {
+    const denied = { code: '42501', message: 'only 1 of 2 tasks can be reordered' };
+    mockRpc.mockResolvedValue({ data: null, error: denied });
+    await expect(reorderTasks('todo', [T1, T2])).rejects.toBe(denied);
+  });
+  it('does nothing for an empty list', async () => {
+    expect(await reorderTasks('todo', [])).toBe(0);
+    expect(mockRpc).not.toHaveBeenCalled();
   });
 });

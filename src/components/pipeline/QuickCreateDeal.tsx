@@ -7,10 +7,13 @@ interface QuickCreateDealProps {
   stageName: string;
   onCreate: (title: string, value: number) => Promise<void>;
   onClose: () => void;
+  /** Company / contact the new deal will belong to, when the board knows it (sharpens the duplicate check). */
+  company?: string;
+  contactId?: string | null;
 }
 
 /** Inline quick-create row (title + value) shown at the top of a column. */
-export const QuickCreateDeal: React.FC<QuickCreateDealProps> = ({ stageName, onCreate, onClose }) => {
+export const QuickCreateDeal: React.FC<QuickCreateDealProps> = ({ stageName, onCreate, onClose, company, contactId }) => {
   const [title, setTitle] = useState('');
   const [value, setValue] = useState('');
   const [saving, setSaving] = useState(false);
@@ -39,7 +42,7 @@ export const QuickCreateDeal: React.FC<QuickCreateDealProps> = ({ stageName, onC
     const amount = value.trim() === '' ? 0 : Number(value.replace(/[$,\s]/g, ''));
     if (!Number.isFinite(amount) || amount < 0) { setError('Value must be a positive number'); return; }
     if (dup.duplicates.length === 0) {
-      const found = await dup.check({ title: name });
+      const found = await dup.check({ title: name, company: company?.trim() || undefined, contactId: contactId ?? null });
       if (found.length > 0) return; // non-blocking: user picks Open / Create anyway (or Add again)
     }
     await create(name, amount);

@@ -8,8 +8,10 @@ import { stageChip } from '../deals/fields/stageColors';
 import { pushToast } from '../../store/dealRecordStore';
 
 /** Deals with value + stage chips, each linking to /deals/:id. */
-export const RelatedDealsList: React.FC<{ deals: Deal[]; emptyText?: string }> = ({ deals, emptyText = 'No deals yet.' }) => {
+export const RelatedDealsList: React.FC<{ deals: Deal[]; emptyText?: string }> = ({ deals: allDeals, emptyText = 'No deals yet.' }) => {
   const stages = useDealStore(s => s.stages);
+  // Defensive: a store entry without an id can't be keyed or linked
+  const deals = allDeals.filter(d => !!d?.id);
   if (deals.length === 0) return <p className="text-sm text-gray-500 dark:text-gray-400">{emptyText}</p>;
   return (
     <ul className="divide-y divide-gray-100 dark:divide-gray-700">

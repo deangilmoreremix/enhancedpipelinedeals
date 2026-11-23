@@ -1,10 +1,11 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 
 let role: 'admin' | 'manager' | 'member' | 'viewer' = 'admin';
-jest.mock('../hooks/usePermissions', () => ({ usePermissions: () => ({ role, isLoading: false, isAdmin: role === 'admin' }) }));
+let loading = false;
+jest.mock('../hooks/usePermissions', () => ({ usePermissions: () => ({ role, isLoading: loading, isAdmin: role === 'admin' }) }));
 jest.mock('../components/settings/DataModelSettings', () => ({ __esModule: true, default: () => <div>Data model stub</div> }));
 jest.mock('../components/settings/ApiKeysSettings', () => ({ __esModule: true, default: ({ canEdit }: { canEdit: boolean }) => <div>API keys stub {String(canEdit)}</div> }));
 jest.mock('../components/settings/WebhooksSettings', () => ({ __esModule: true, default: () => <div>Webhooks stub</div> }));
@@ -18,6 +19,30 @@ import { tabAccess, visibleTabs } from '../components/settings/settingsTabs';
 const at = (path: string) => render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/settings/*" element={<SettingsPage />} /></Routes></MemoryRouter>);
 
 describe('settings tab gating', () => {
+  beforeEach(() => { loading = false; });
+
+  it('shows a neutral loading state (no "no access" flash) until the role resolves', async () => {
+    role = 'member';
+    loading = true;
+    const { unmount } = at('/settings/api-keys');
+    expect(screen.getByRole('status')).toHaveTextContent(/loading/i);
+    expect(screen.queryByText(/does not have access/i)).toBeNull();
+    unmount();
+    loading = false;
+    at('/settings/webhooks');
+    expect(await screen.findByText(/does not have access/i)).toBeInTheDocument();
+  });
+
+  it('admin gets the content once resolved, viewer gets the notice', async () => {
+    role = 'admin';
+    const { unmount } = at('/settings/roles');
+    expect(await screen.findByText('Roles stub true')).toBeInTheDocument();
+    unmount();
+    role = 'viewer';
+    at('/settings/api-keys');
+    expect(await screen.findByText(/does not have access/i)).toBeInTheDocument();
+  });
+
   it('tabAccess by role', () => {
     expect(tabAccess('api-keys', 'admin')).toBe('edit');
     expect(tabAccess('api-keys', 'manager')).toBe('edit');

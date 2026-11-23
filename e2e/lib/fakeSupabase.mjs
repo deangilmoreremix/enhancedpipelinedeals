@@ -126,11 +126,15 @@ export class FakeSupabase {
     // migration 20260811000008 RPCs
     const norm = x => String(x ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 this.rpcHandlers.find_duplicate_deals = ({ p_title, p_company, p_contact_id = null, p_exclude = null }) => {
+    // mirrors 20260811000010: no company supplied -> normalized title alone matches ('same_title'); company supplied -> title + company
     const nt = norm(p_title); const nc = norm(p_company);
     if (!nt) return [];
+    const reasonOf = d => (norm(d.title) === nt && norm(d.company) === nc ? 'same_title_company' : nc === '' && norm(d.title) === nt ? 'same_title' : 'same_contact_similar_title');
+    const rank = { same_title_company: 0, same_title: 1, same_contact_similar_title: 2 };
     return this.table('deals')
-      .filter(d => !d.deleted_at && d.id !== p_exclude && ((norm(d.title) === nt && norm(d.company) === nc) || (p_contact_id && d.contact_id === p_contact_id && (norm(d.title).includes(nt) || nt.includes(norm(d.title))))))
-      .map(d => ({ id: d.id, title: d.title, company: d.company, value: d.value, stage: d.stage, reason: norm(d.title) === nt && norm(d.company) === nc ? 'same_title_company' : 'same_contact_similar_title' }))
+      .filter(d => !d.deleted_at && d.id !== p_exclude && ((norm(d.title) === nt && (nc === '' || norm(d.company) === nc)) || (p_contact_id && d.contact_id === p_contact_id && (norm(d.title).includes(nt) || nt.includes(norm(d.title))))))
+      .map(d => ({ id: d.id, title: d.title, company: d.company, value: d.value, stage: d.stage, reason: reasonOf(d) }))
+      .sort((x, y) => rank[x.reason] - rank[y.reason] || String(x.title).localeCompare(String(y.title)))
       .slice(0, 20);
   };
   this.rpcHandlers.clone_deal = ({ p_id, p_include_related = false }) => {
@@ -279,6 +283,61 @@ this.rpcHandlers.find_duplicate_deals = ({ p_title, p_company, p_contact_id = nu
       return null;
     };
     this.rpcHandlers.set_rls_mode = ({ mode }) => mode;
+    // migration 20260811000010 RPCs (mirror the SQL; all validation happens before any mutation = atomic)
+    this.rpcHandlers.merge_companies = ({ p_keep, p_merge_ids }) => {
+      if (!uid()) throw err('not allowed', '42501');
+      const ws = rlsMode() === 'workspace';
+      if (ws && roleName() === 'viewer') throw err('not allowed to merge companies', '42501');
+      const ids = [...new Set((p_merge_ids || []).filter(x => x && x !== p_keep))];
+      const companies = this.table('companies');
+      const keep = companies.find(c => c.id === p_keep && !c.deleted_at);
+      if (!keep) throw err('company to keep not found', 'P0002');
+      if (ids.length === 0) return { merged: 0, deals: 0, contacts: 0 };
+      const editable = c => !ws || ['admin', 'manager'].includes(roleName()) || c.owner_id === uid() || c.created_by === uid();
+      if (!editable(keep)) throw err('not allowed to edit the company to keep', '42501');
+      const losers = ids.map(id => companies.find(c => c.id === id && !c.deleted_at));
+      if (losers.some(l => !l)) throw err('one or more companies to merge were not found', 'P0002');
+      if (losers.some(l => !editable(l))) throw err('not allowed to merge company', '42501');
+      const names = new Set(losers.map(l => normName(l.name)).filter(Boolean));
+      const relink = (table) => {
+        let n = 0;
+        for (const r of this.table(table)) {
+          if (ids.includes(r.company_id) || (!r.company_id && names.has(normName(r.company)))) { r.company_id = keep.id; r.company = keep.name; if (r.updated_at !== undefined) r.updated_at = now(); n++; }
+        }
+        return n;
+      };
+      const deals = relink('deals'); const contacts = relink('contacts');
+      for (const t of ['note_targets', 'task_targets']) {
+        const idCol = t === 'note_targets' ? 'note_id' : 'task_id';
+        const rows = this.table(t);
+        this.tables[t] = rows.filter(r => !(r.target_type === 'company' && ids.includes(r.target_id) && rows.some(x => x[idCol] === r[idCol] && x.target_type === 'company' && x.target_id === keep.id)));
+        this.table(t).forEach(r => { if (r.target_type === 'company' && ids.includes(r.target_id)) r.target_id = keep.id; });
+      }
+      const blank = v => v == null || String(v).trim() === '';
+      for (const f of ['industry', 'website', 'domain', 'size', 'revenue', 'phone', 'address', 'logo_url', 'notes', 'owner_id']) {
+        if (!blank(keep[f])) continue;
+        const donor = losers.find(l => !blank(l[f]));
+        if (donor) keep[f] = donor[f];
+      }
+      let cf = {};
+      for (const l of [...losers].reverse()) if (l.custom_fields && typeof l.custom_fields === 'object') cf = { ...cf, ...l.custom_fields };
+      keep.custom_fields = { ...cf, ...(keep.custom_fields && typeof keep.custom_fields === 'object' ? keep.custom_fields : {}) };
+      keep.updated_at = now();
+      for (const l of losers) { l.deleted_at = now(); l.updated_at = now(); }
+      return { merged: losers.length, deals, contacts };
+    };
+    this.rpcHandlers.reorder_tasks = ({ p_status, p_ids }) => {
+      if (!['todo', 'in_progress', 'done'].includes(p_status)) throw err(`invalid task status ${p_status}`, '22023');
+      const ids = [...new Set((p_ids || []).filter(Boolean))];
+      if (ids.length === 0) return 0;
+      if (!uid()) throw err('not allowed', '42501');
+      const tasks = this.table('tasks');
+      const rows = ids.map(id => tasks.find(t => t.id === id));
+      const mayEdit = t => rlsMode() === 'open' || ['admin', 'manager'].includes(roleName()) || (roleName() === 'member' && t.user_id === uid());
+      if (rows.some(t => !t || !mayEdit(t))) throw err(`only ${rows.filter(t => t && mayEdit(t)).length} of ${ids.length} tasks can be reordered (missing or not permitted)`, '42501');
+      rows.forEach((t, i) => { t.status = p_status; t.board_position = i + 1; t.updated_at = now(); });
+      return ids.length;
+    };
     this.rpcHandlers.get_workflow_run_history = ({ p_limit = 50, p_workflow_id = null } = {}) => this.runHistoryView().filter(r => !p_workflow_id || r.workflow_id === p_workflow_id).slice(0, p_limit);
   }
 
@@ -415,7 +474,7 @@ this.rpcHandlers.find_duplicate_deals = ({ p_title, p_company, p_contact_id = nu
       const forced = this.takeFail(fn, 'RPC'); if (forced) return this.json(route, forced.status, forced.body);
       const h = this.rpcHandlers[fn];
       if (!h) return bad({ status: 501, body: { code: 'XX000', message: `fake has no handler for existing rpc ${fn}`, details: null, hint: null } }, 'fake-gap', `rpc/${fn}`);
-      try { return this.json(route, 200, await h(args || {})); } catch (e) { return this.json(route, 400, { code: 'P0001', message: String(e.message || e), details: null, hint: null }); }
+      try { return this.json(route, 200, await h(args || {})); } catch (e) { return this.json(route, 400, { code: /^[0-9A-Z]{5}$/.test(String(e.code)) ? e.code : 'P0001', message: String(e.message || e), details: null, hint: null }); }
     }
 
     const table = path;
@@ -492,7 +551,10 @@ this.rpcHandlers.find_duplicate_deals = ({ p_title, p_company, p_contact_id = nu
     } else if (method === 'DELETE') {
       const matched = applyFilters(rows);
       out = matched.map(r => ({ ...r }));
-      if (!hidden) this.tables[table] = rows.filter(r => !matched.includes(r));
+      if (!hidden) {
+        this.tables[table] = rows.filter(r => !matched.includes(r));
+        if (table === 'dashboards') { const gone = new Set(matched.map(r => r.id)); this.tables.dashboard_widgets = this.table('dashboard_widgets').filter(w => !gone.has(w.dashboard_id)); } // ON DELETE CASCADE (20260811000010)
+      }
     } else return this.json(route, 405, { message: 'method' });
 
     const wantRep = /return=representation/.test(prefer) || method === 'GET';

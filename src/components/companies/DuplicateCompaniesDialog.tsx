@@ -47,7 +47,7 @@ export const DuplicateCompaniesDialog: React.FC<DuplicateCompaniesDialogProps> =
       onMerged?.(res);
       await scan();
     } catch (e) {
-      toastFailure(e, 'edit', 'company', e instanceof MergeError ? e.message : `Merge failed: ${e instanceof Error ? e.message : 'unknown error'}`);
+      toastFailure(e, 'edit', 'company', e instanceof MergeError ? e.message : `Merge failed: ${e instanceof Error ? e.message : 'unknown error'}. Nothing was changed.`);
       setConfirmKey(null);
     } finally {
       setBusyKey(null);

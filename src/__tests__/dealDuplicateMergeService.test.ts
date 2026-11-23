@@ -44,6 +44,33 @@ describe('duplicate detection', () => {
   });
 });
 
+describe('duplicate detection without a company (quick create)', () => {
+  beforeEach(() => { mockRpc.mockReset(); demo = false; });
+
+  it('title-only lookups send an empty company and label the server reason "same_title"', async () => {
+    mockRpc.mockResolvedValue({ data: [{ id: UUID, title: 'Acme renewal', company: 'Acme', value: 1, stage: 's', reason: 'same_title' }], error: null });
+    const out = await findDuplicateDeals({ title: '  Acme renewal ' });
+    expect(mockRpc).toHaveBeenCalledWith('find_duplicate_deals', { p_title: 'Acme renewal', p_company: '', p_contact_id: null, p_exclude: null });
+    expect(out[0].reason).toBe('Same title');
+  });
+
+  it('passes company / contact / exclude when the caller knows them', async () => {
+    mockRpc.mockResolvedValue({ data: [], error: null });
+    await findDuplicateDeals({ title: 'T', company: ' Acme ', contactId: UUID, excludeId: UUID });
+    expect(mockRpc).toHaveBeenCalledWith('find_duplicate_deals', { p_title: 'T', p_company: 'Acme', p_contact_id: UUID, p_exclude: UUID });
+    await findDuplicateDeals({ title: 'T', contactId: 'local-contact', excludeId: 'local-deal' });
+    expect(mockRpc).toHaveBeenLastCalledWith('find_duplicate_deals', { p_title: 'T', p_company: '', p_contact_id: null, p_exclude: null });
+  });
+
+  it('local mode flags a same-title deal even though its company is set', async () => {
+    demo = true;
+    useDealStore.setState({ deals: { a: mk('a', { company: 'Acme' }) } });
+    const out = await findDuplicateDeals({ title: 'acme renewal' });
+    expect(out).toHaveLength(1);
+    expect(out[0].reason).toBe('Same title');
+  });
+});
+
 describe('per-field merge with custom fields', () => {
   const a = mk('a', { customFields: { tier: 'A', n: 1 }, company: 'Acme', companyId: 'c1', closeDate: new Date(2026, 0, 1) });
   const b = mk('b', { customFields: { tier: 'B', n: 1 }, company: 'Acme Inc', companyId: 'c2', closeDate: new Date(2026, 5, 1) });

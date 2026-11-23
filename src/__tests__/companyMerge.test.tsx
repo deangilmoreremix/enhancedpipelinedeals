@@ -85,60 +85,37 @@ describe('duplicate detection (remote RPCs)', () => {
   });
 });
 
-describe('mergeCompanies (remote, client-side)', () => {
-  const rows = [
-    { id: A, name: 'Acme', industry: 'SaaS' },
-    { id: B, name: 'Acme Inc', website: 'acme.com', custom_fields: { region: 'EU' } },
-  ];
-
-  it('repoints deals + contacts, fills missing fields, then soft-deletes the duplicates', async () => {
-    const calls = mockTables((table, ops) => {
-      const first = ops[0][0];
-      if (table === 'companies' && first === 'select') return { data: rows, error: null };
-      if (table === 'deals') return { data: [{ id: 'd1' }, { id: 'd2' }], error: null };
-      if (table === 'contacts') return { data: [{ id: 'k1' }], error: null };
-      if (table === 'companies' && first === 'update') return { data: [{ id: A }], error: null };
-      return { data: [], error: null };
-    });
-    const res = await mergeCompanies(A, [B]);
-    expect(res).toMatchObject({ survivorId: A, mergedIds: [B], relinkedDeals: 4, relinkedContacts: 2 }); // by id + by name
-    expect(res.filled.sort()).toEqual(['customFields', 'website']);
-
-    const dealUpdates = calls.filter(c => c.table === 'deals');
-    expect(op(dealUpdates[0], 'update')).toEqual([{ company_id: A, company: 'Acme' }]);
-    expect(op(dealUpdates[0], 'in')).toEqual(['company_id', [B]]);
-    expect(op(dealUpdates[1], 'is')).toEqual(['company_id', null]);
-    expect(calls.filter(c => c.table === 'contacts')).toHaveLength(2);
-
-    const companyUpdates = calls.filter(c => c.table === 'companies' && c.ops[0][0] === 'update');
-    expect(op(companyUpdates[0], 'update')![0]).toMatchObject({ website: 'acme.com', custom_fields: { region: 'EU' } });
-    expect(op(companyUpdates[0], 'eq')).toEqual(['id', A]);
-    const del = op(companyUpdates[1], 'update')![0] as any;
-    expect(typeof del.deleted_at).toBe('string');
-    expect(op(companyUpdates[1], 'in')).toEqual(['id', [B]]);
-    // order: relink -> survivor patch -> soft delete
-    const order = calls.map(c => `${c.table}:${c.ops[0][0]}`);
-    expect(order.indexOf('deals:update')).toBeLessThan(order.lastIndexOf('companies:update'));
+describe('mergeCompanies (remote, one merge_companies RPC)', () => {
+  it('makes a single RPC call and no table writes; maps the counts', async () => {
+    const calls = mockTables(() => ({ data: [], error: null }));
+    mockRpc.mockResolvedValueOnce({ data: { merged: 2, deals: 4, contacts: 2 }, error: null });
+    const res = await mergeCompanies(A, [B, C, B, A]);
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(mockRpc).toHaveBeenCalledWith('merge_companies', { p_keep: A, p_merge_ids: [B, C] });
+    expect(calls).toHaveLength(0);
+    expect(res).toMatchObject({ survivorId: A, mergedIds: [B, C], relinkedDeals: 4, relinkedContacts: 2 });
   });
 
-  it('surfaces a zero-row soft delete (RLS) as a MergeError that explains the partial state', async () => {
-    mockTables((table, ops) => {
-      if (table === 'companies' && ops[0][0] === 'select') return { data: rows, error: null };
-      if (table === 'companies' && ops[0][0] === 'update' && ops.some(o => o[0] === 'in')) return { data: [], error: null };
-      return { data: [{ id: 'x' }], error: null };
-    });
+  it('a failed RPC is one MergeError that says nothing changed', async () => {
+    mockRpc.mockResolvedValueOnce({ data: null, error: { code: 'P0002', message: 'one or more companies to merge were not found' } });
     const err = await mergeCompanies(A, [B]).catch(e => e);
     expect(err).toBeInstanceOf(MergeError);
-    expect(err.message).toMatch(/No rows affected/);
-    expect(err.message).toMatch(/run the merge again/);
+    expect(err.message).toMatch(/not found/);
+    expect(err.message).toMatch(/nothing was changed/i);
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    mockRpc.mockResolvedValueOnce({ data: null, error: { code: 'XX000', message: 'db down' } });
+    await expect(mergeCompanies(A, [B])).rejects.toThrow(/db down. Nothing was changed/);
   });
 
-  it('propagates database errors and validates input', async () => {
-    mockTables(() => ({ data: null, error: new Error('db down') }));
-    await expect(mergeCompanies(A, [B])).rejects.toThrow('db down');
+  it('rethrows a permission denial untouched so the caller can toast it', async () => {
+    const denied = { code: '42501', message: 'not allowed to merge company' };
+    mockRpc.mockResolvedValueOnce({ data: null, error: denied });
+    await expect(mergeCompanies(A, [B])).rejects.toBe(denied);
+  });
+
+  it('validates input before calling the database', async () => {
     await expect(mergeCompanies(A, [A])).rejects.toThrow('Pick at least one company');
-    mockTables(() => ({ data: [{ id: B, name: 'Acme Inc' }], error: null }));
-    await expect(mergeCompanies(A, [B])).rejects.toThrow('no longer exists');
+    expect(mockRpc).not.toHaveBeenCalled();
   });
 });
 
@@ -168,13 +145,13 @@ describe('local (demo) duplicates', () => {
 describe('DuplicateCompaniesDialog', () => {
   it('has named + default exports', () => { expect(Named).toBe(DuplicateCompaniesDialog); });
 
-  it('lists groups, lets the user pick the survivor and merges after a confirm step', async () => {
-    mockRpc.mockResolvedValueOnce({ data: [{ group_key: 'name:acme', ids: [A, B], names: ['Acme', 'ACME Inc'], reason: 'name' }], error: null });
-    mockRpc.mockResolvedValue({ data: [], error: null }); // rescan after merge
-    const calls = mockTables((table, ops) => {
-      if (table === 'companies' && ops[0][0] === 'select') return { data: [{ id: A, name: 'Acme' }, { id: B, name: 'ACME Inc' }], error: null };
-      return { data: [{ id: 'x' }], error: null };
+  it('lists groups, lets the user pick the survivor and merges after a confirm step (one RPC)', async () => {
+    mockRpc.mockImplementation(async (fn: string) => {
+      if (fn === 'scan_duplicate_companies') return { data: mockRpc.mock.calls.some(c => c[0] === 'merge_companies') ? [] : [{ group_key: 'name:acme', ids: [A, B], names: ['Acme', 'ACME Inc'], reason: 'name' }], error: null };
+      if (fn === 'merge_companies') return { data: { merged: 1, deals: 3, contacts: 1 }, error: null };
+      return { data: [], error: null };
     });
+    const calls = mockTables(() => ({ data: [{ id: 'x' }], error: null }));
     const onMerged = jest.fn();
     render(<MemoryRouter><DuplicateCompaniesDialog isOpen onClose={jest.fn()} onMerged={onMerged} /></MemoryRouter>);
     const group = await screen.findByTestId('duplicate-group');
@@ -182,12 +159,28 @@ describe('DuplicateCompaniesDialog', () => {
     fireEvent.click(within(group).getByRole('radio', { name: 'Keep ACME Inc' }));
     fireEvent.click(within(group).getByRole('button', { name: /Merge into selected/ }));
     // nothing happens until confirmed
-    expect(calls.filter(c => c.table === 'deals')).toHaveLength(0);
+    expect(mockRpc.mock.calls.some(c => c[0] === 'merge_companies')).toBe(false);
     expect(within(group).getByRole('alert')).toHaveTextContent(/Merge 1 duplicate into ACME Inc/);
     fireEvent.click(within(group).getByRole('button', { name: 'Confirm merge' }));
-    await waitFor(() => expect(onMerged).toHaveBeenCalledWith(expect.objectContaining({ survivorId: B, mergedIds: [A] })));
-    expect(op(calls.find(c => c.table === 'deals')!, 'update')).toEqual([{ company_id: B, company: 'ACME Inc' }]);
+    await waitFor(() => expect(onMerged).toHaveBeenCalledWith(expect.objectContaining({ survivorId: B, mergedIds: [A], relinkedDeals: 3 })));
+    expect(mockRpc).toHaveBeenCalledWith('merge_companies', { p_keep: B, p_merge_ids: [A] });
+    expect(calls).toHaveLength(0);
     expect(await screen.findByText(/No duplicate companies found/)).toBeInTheDocument();
+  });
+
+  it('a failed merge toasts once, keeps the group and does not call onMerged (nothing changed)', async () => {
+    mockRpc.mockImplementation(async (fn: string) => fn === 'scan_duplicate_companies'
+      ? { data: [{ group_key: 'name:acme', ids: [A, B], names: ['Acme', 'ACME Inc'], reason: 'name' }], error: null }
+      : { data: null, error: { code: 'P0002', message: 'one or more companies to merge were not found' } });
+    const onMerged = jest.fn();
+    render(<MemoryRouter><DuplicateCompaniesDialog isOpen onClose={jest.fn()} onMerged={onMerged} /></MemoryRouter>);
+    const group = await screen.findByTestId('duplicate-group');
+    fireEvent.click(within(group).getByRole('button', { name: /Merge into selected/ }));
+    fireEvent.click(within(group).getByRole('button', { name: 'Confirm merge' }));
+    await waitFor(() => expect(mockRpc.mock.calls.filter(c => c[0] === 'merge_companies')).toHaveLength(1));
+    await waitFor(() => expect(within(group).queryByRole('button', { name: 'Confirm merge' })).not.toBeInTheDocument());
+    expect(onMerged).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId('duplicate-group')).toHaveLength(1);
   });
 
   it('shows scan failures', async () => {

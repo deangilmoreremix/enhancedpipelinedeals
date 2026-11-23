@@ -60,6 +60,7 @@ export function usePermissions(): UsePermissions {
   return {
     can, allowed, canAll, role, rlsMode: store.rlsMode, workspaceId: store.workspaceId,
     workspaceName: store.workspaceName, userId: authUserId, isDemo: demo,
-    isAdmin: role === 'admin', isLoading: !demo && !!authUserId && store.isLoading, refresh,
+    isAdmin: role === 'admin', // Loading until the role is actually resolved: the store has a userId but no role yet (load not started / in flight)
+    isLoading: !demo && !!authUserId && (store.isLoading || store.role === null), refresh,
   };
 }

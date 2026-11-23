@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { callAI } from '../../services/aiClient';
 import {
   BarChart3,
@@ -289,6 +289,25 @@ export const AIGoalsButton: React.FC<{
   const [aiGoals, setAiGoals] = useState<string[]>([]);
   const [aiError, setAiError] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLButtonElement>(null);
+
+  // Modal behaviour: focus in, Esc closes only this dialog (capture + stopPropagation so the record-level
+  // hotkey handler never sees it), focus restored to the opener on close.
+  useEffect(() => {
+    if (!showGoalsModal) return undefined;
+    const opener = openerRef.current;
+    dialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setShowGoalsModal(false); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      opener?.focus();
+    };
+  }, [showGoalsModal]);
 
   const handleClick = async () => {
     setShowGoalsModal(true);
@@ -318,6 +337,8 @@ export const AIGoalsButton: React.FC<{
   return (
     <>
       <button
+        ref={openerRef}
+        type="button"
         onClick={handleClick}
         className={`
           ${className}
@@ -334,15 +355,26 @@ export const AIGoalsButton: React.FC<{
 
       {/* AI Goals Modal */}
       {showGoalsModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-gray-900 rounded-xl w-full max-w-lg shadow-2xl">
+        <div
+          data-testid="ai-goals-backdrop"
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onMouseDown={e => { if (e.target === e.currentTarget) setShowGoalsModal(false); }}
+        >
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            tabIndex={-1}
+            className="bg-white dark:bg-gray-900 rounded-xl w-full max-w-lg shadow-2xl focus:outline-none"
+          >
             <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
               <div className="flex items-center space-x-3">
                 <div className="p-2 bg-gradient-to-r from-indigo-500 to-purple-600 rounded-lg text-white">
                   <Target className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+                  <h2 id={titleId} className="text-lg font-semibold text-gray-900 dark:text-white">
                     AI-Generated Goals
                   </h2>
                   <p className="text-sm text-gray-600 dark:text-gray-400">
@@ -351,6 +383,8 @@ export const AIGoalsButton: React.FC<{
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Close dialog"
                 onClick={() => setShowGoalsModal(false)}
                 className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
               >

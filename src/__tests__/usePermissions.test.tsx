@@ -16,6 +16,7 @@ const Probe: React.FC<{ record?: { ownerId?: string } }> = ({ record }) => {
       <span data-testid="role">{p.role}</span>
       <span data-testid="mode">{p.rlsMode}</span>
       <span data-testid="edit">{String(p.can('edit', 'deal', record).allowed)}</span>
+      <span data-testid="loading">{String(p.isLoading)}</span>
       <span data-testid="stages">{String(p.can('manage_stages', 'stage').allowed)}</span>
     </div>
   );
@@ -34,6 +35,14 @@ describe('usePermissions', () => {
     expect(screen.getByTestId('role')).toHaveTextContent('admin');
     expect(screen.getByTestId('edit')).toHaveTextContent('true');
     expect(screen.getByTestId('stages')).toHaveTextContent('true');
+  });
+
+  it('reports loading while a signed-in user has no resolved role yet, then resolves', () => {
+    usePermissionStore.setState({ userId: 'me', role: null, isLoading: false, loadedAt: Date.now() });
+    render(<Probe />);
+    expect(screen.getByTestId('loading')).toHaveTextContent('true');
+    act(() => { usePermissionStore.setState({ role: 'viewer' }); });
+    expect(screen.getByTestId('loading')).toHaveTextContent('false');
   });
 
   it('signed out: everything allowed', () => {

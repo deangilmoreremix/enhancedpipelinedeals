@@ -198,8 +198,10 @@ export const CommandPalette: React.FC<{ /** Mount already open (used when lazily
 
   const deleteDeal = useCallback(async (id: string) => {
     try {
-      await (await loadDealStore()).getState().softDeleteDeal(id);
-      pushToast('success', 'Deal deleted');
+      // Same undoable path as the record header / bulk bar: shows the Undo toast (restoreDeals)
+      const { undoableDelete } = await import('../services/undoService');
+      const done = await undoableDelete([id]);
+      if (done.length === 0) throw new Error('The deal could not be deleted');
       if (dealIdFromPath(window.location.pathname) === id) navigate('/');
     } catch (e) {
       toastFailure(e, 'delete', 'deal', `Could not delete deal: ${errorMessage(e)}`);

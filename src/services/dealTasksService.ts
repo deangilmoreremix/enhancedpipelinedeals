@@ -232,6 +232,24 @@ export async function updateTask(dealId: string, id: string, updates: TaskUpdate
   return fromRow(data[0], targets);
 }
 
+/**
+ * Put `orderedIds` into the `status` column of the tasks board in one atomic call: status is set and board_position
+ * becomes 1..n in the given order (`reorder_tasks` RPC, a single statement; any task the caller may not update fails
+ * the whole call). Local / demo tasks are updated in memory. Returns the number of tasks written.
+ */
+export async function reorderTasks(status: DealTaskStatus, orderedIds: string[]): Promise<number> {
+  const ids = [...new Set(orderedIds)];
+  if (ids.length === 0) return 0;
+  if (!tasksRemote() || !ids.every(id => isUuid(id))) {
+    const now = new Date().toISOString();
+    localTasks = localTasks.map(t => { const i = ids.indexOf(t.id); return i < 0 ? t : { ...t, status, boardPosition: i + 1, updatedAt: now }; });
+    return ids.length;
+  }
+  const { data, error } = await supabase.rpc('reorder_tasks', { p_status: status, p_ids: ids });
+  if (error) throw error;
+  return Number(data ?? ids.length);
+}
+
 export async function setTaskTargets(dealId: string, id: string, targets: RecordTarget[]): Promise<DealTask> {
   if (targets.length === 0) throw new Error('A task must stay linked to at least one record');
   return updateTask(dealId, id, { targets });

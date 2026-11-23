@@ -84,8 +84,13 @@ export default [{
       await page.keyboard.press('Escape');
       await side.getByRole('button', { name: 'AI Goals' }).click(); await page.waitForTimeout(1500);
       ctx.check(await page.getByText(/Could not generate goals|returned no goals|Generat|Goals/i).count() > 0, 'AI Goals opens its panel (error is shown when the gateway is down)');
-      // the AI Goals panel is not a modal dialog, so Esc would close the record: close it with its own control
-      await page.getByRole('button', { name: 'Close', exact: true }).last().click().catch(() => {});
+      // the AI Goals panel is a real modal dialog: Esc closes only it and the record stays open
+      const goalsDlg = page.getByRole('dialog', { name: /AI-Generated Goals/ });
+      ctx.check(await goalsDlg.count() === 1, 'AI Goals is a labelled dialog');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(300);
+      ctx.check(await goalsDlg.count() === 0, 'Esc closes the AI Goals modal');
+      ctx.check(page.url().includes(`/deals/${id}`) && await side.getByRole('button', { name: 'AI Goals' }).count() > 0, 'Esc in the goals modal leaves the deal record open');
       await page.goto(`/deals/${id}`); await page.getByText('Overview').first().waitFor({ timeout: 15000 });
       await side.getByRole('button', { name: /^Edit$/ }).click();
       ctx.check(await page.getByLabel('Title', { exact: true }).count() > 0, 'Edit focuses the inline title editor');

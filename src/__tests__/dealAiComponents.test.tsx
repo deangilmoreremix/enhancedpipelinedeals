@@ -154,3 +154,35 @@ describe('AIGoalsButton', () => {
     expect(screen.queryByText(/Arrange a product demo/)).toBeNull();
   });
 });
+
+describe('AIGoalsButton modal accessibility', () => {
+  beforeEach(() => { mockCallAI.mockReset(); mockCallAI.mockResolvedValue({ data: { goals: [{ title: 'G1' }] }, text: '' }); });
+
+  it('is an aria-modal labelled dialog with focus moved in and restored on Esc, and Esc does not reach record handlers', async () => {
+    const recordKey = jest.fn();
+    document.addEventListener('keydown', recordKey);
+    render(<AIGoalsButton entityType="deal" entityId={DEAL_ID} entityData={{ title: 'Big deal' }} />);
+    const opener = screen.getByRole('button', { name: /AI Goals/ });
+    opener.focus();
+    fireEvent.click(opener);
+    const dlg = await screen.findByRole('dialog', { name: 'AI-Generated Goals' });
+    expect(dlg).toHaveAttribute('aria-modal', 'true');
+    expect(dlg.contains(document.activeElement)).toBe(true);
+    await screen.findByText('G1');
+    fireEvent.keyDown(dlg, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(recordKey).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(opener);
+    document.removeEventListener('keydown', recordKey);
+  });
+
+  it('closes on backdrop click but not on clicks inside the dialog', async () => {
+    render(<AIGoalsButton entityType="deal" entityId={DEAL_ID} entityData={{ title: 'Big deal' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /AI Goals/ }));
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.mouseDown(dlg);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByTestId('ai-goals-backdrop'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

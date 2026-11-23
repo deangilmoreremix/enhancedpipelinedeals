@@ -44,6 +44,19 @@ describe('dashboardService (remote)', () => {
     mockResults.dashboard_widgets = { data: [], error: null };
     await expect(svc.deleteWidget('w1')).rejects.toThrow();
   });
+  it('deletes a dashboard with a single DELETE on dashboards (widgets cascade in the database)', async () => {
+    mockResults.dashboards = { data: [{ id: 'd1' }], error: null };
+    await svc.deleteDashboard('d1');
+    expect(mockCalls.map(c => c.table)).toEqual(['dashboards']);
+    const o = ops('dashboards');
+    expect(o.map(x => x[0])).toEqual(expect.arrayContaining(['delete', 'eq']));
+    expect(o.find(x => x[0] === 'eq')![1]).toEqual(['id', 'd1']);
+  });
+  it('a failed dashboard delete surfaces the error (nothing else was written)', async () => {
+    mockResults.dashboards = { data: null, error: new Error('boom') };
+    await expect(svc.deleteDashboard('d1')).rejects.toThrow('boom');
+    expect(mockCalls.map(c => c.table)).toEqual(['dashboards']);
+  });
   it('rejects empty names', async () => {
     await expect(svc.createDashboard('  ')).rejects.toThrow('required');
   });

@@ -64,6 +64,7 @@ const useRpc = () => isSupabaseConfigured && !isDemoMode();
 
 const REASONS: Record<string, string> = {
   same_title_company: 'Same title and company',
+  same_title: 'Same title',
   same_contact_similar_title: 'Same contact, similar title',
 };
 

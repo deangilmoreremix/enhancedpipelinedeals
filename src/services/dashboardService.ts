@@ -110,8 +110,7 @@ export async function deleteDashboard(id: string): Promise<void> {
     writeLocal({ dashboards: s.dashboards.filter(d => d.id !== id), widgets: s.widgets.filter(w => w.dashboardId !== id) });
     return;
   }
-  const { error: wErr } = await supabase.from('dashboard_widgets').delete().eq('dashboard_id', id);
-  if (wErr) throw wErr;
+  // one DELETE: dashboard_widgets.dashboard_id is ON DELETE CASCADE (migration 20260811000010), so no widget is orphaned
   const { data, error } = await supabase.from('dashboards').delete().eq('id', id).select('id');
   if (error) throw error;
   assertRowsAffected(data);

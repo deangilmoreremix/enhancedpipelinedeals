@@ -76,6 +76,15 @@ export function applyMove<T extends Positioned>(tasks: T[], move: TaskMove): T[]
       : re.has(t.id) ? { ...t, boardPosition: re.get(t.id) } : t);
 }
 
+/** True when a drop must be persisted as one atomic column write (status change or a renumbered column). */
+export const needsColumnWrite = (task: Pick<DealTask, 'status'>, move: TaskMove): boolean =>
+  move.renumber.length > 0 || task.status !== move.status;
+
+/** Ids of the destination column in board order once `move` is applied (what `reorder_tasks` receives). */
+export function destinationOrder<T extends Positioned>(tasks: T[], move: TaskMove): string[] {
+  return columnTasks(applyMove(tasks, move), move.status).map(t => t.id);
+}
+
 // ---- calendar ---------------------------------------------------------------------------------
 
 const pad = (n: number) => String(n).padStart(2, '0');

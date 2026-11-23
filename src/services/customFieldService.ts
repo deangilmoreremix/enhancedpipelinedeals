@@ -27,7 +27,8 @@ export const isRemoteDeal = (id: string): boolean => isSupabaseConfigured && !is
 export const isUuidLike = (v: string | null | undefined): v is string => !!v && UUID_RE.test(v);
 export const localId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 export const errMsg = (e: unknown, fallback = 'Something went wrong'): string =>
-  e instanceof Error ? e.message : typeof (e as any)?.message === 'string' ? (e as any).message : fallback;
+  e instanceof Error ? e.message
+    : typeof (e as { message?: unknown } | null | undefined)?.message === 'string' ? (e as { message: string }).message : fallback;
 export async function currentUserId(): Promise<string | null> {
   try {
     const { data } = await supabase.auth.getSession();
@@ -48,23 +49,29 @@ const toConfig = (v: unknown): FieldConfig | undefined => {
 };
 
 const toOptions = (v: unknown): string[] => {
-  if (Array.isArray(v)) return v.map(o => (typeof o === 'string' ? o : (o as any)?.label ?? (o as any)?.value ?? '')).map(String).filter(Boolean);
-  if (v && typeof v === 'object' && Array.isArray((v as any).choices)) return toOptions((v as any).choices);
+  if (Array.isArray(v)) {
+    return v.map((o: unknown) => {
+      if (typeof o === 'string') return o;
+      const rec = (o && typeof o === 'object' ? o : {}) as { label?: unknown; value?: unknown };
+      return rec.label ?? rec.value ?? '';
+    }).map(String).filter(Boolean);
+  }
+  if (v && typeof v === 'object' && Array.isArray((v as { choices?: unknown }).choices)) return toOptions((v as { choices: unknown[] }).choices);
   return [];
 };
 
-export const definitionFromRow = (r: Record<string, any>): DealFieldDefinition => ({
-  id: r.id,
-  key: r.key,
-  label: r.label ?? r.key,
-  type: r.type,
+export const definitionFromRow = (r: Record<string, unknown>): DealFieldDefinition => ({
+  id: r.id as string,
+  key: r.key as string,
+  label: (r.label ?? r.key) as string,
+  type: r.type as DealFieldDefinition['type'],
   options: toOptions(r.options),
   config: toConfig(r.options),
   entityType: (r.entity_type === 'contact' || r.entity_type === 'company') ? r.entity_type : 'deal',
   position: Number(r.position ?? 0),
-  groupName: r.group_name ?? null,
+  groupName: (r.group_name as string | null | undefined) ?? null,
   isActive: r.is_active !== false,
-  createdBy: r.created_by ?? null,
+  createdBy: (r.created_by as string | null | undefined) ?? null,
 });
 
 const sortDefs = (defs: DealFieldDefinition[]) => [...defs].sort((a, b) => a.position - b.position || a.label.localeCompare(b.label));

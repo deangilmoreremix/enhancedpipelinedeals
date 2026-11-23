@@ -4,7 +4,7 @@ jest.mock('../config/demoMode', () => ({ isDemoMode: () => true }));
 import type { DealTask } from '../services/dealTasksService';
 import { filterTasks, DEFAULT_TASK_FILTERS } from '../services/dealTasksService';
 import {
-  POSITION_STEP, applyMove, columnTasks, computeMove, dayKey, groupByStatus, monthGrid, nextPosition, rescheduledDue, taskDayKey,
+  POSITION_STEP, applyMove, columnTasks, computeMove, dayKey, destinationOrder, groupByStatus, monthGrid, needsColumnWrite, nextPosition, rescheduledDue, taskDayKey,
 } from '../components/tasks/taskBoardLogic';
 import { sortTaskRows } from '../components/tasks/TaskList';
 
@@ -100,5 +100,27 @@ describe('shared filters and list sort', () => {
     expect(ids(sortTaskRows(tasks, { key: 'due', dir: 'asc' }, name, () => ''))).toEqual(['mine', 'theirs', 'free']);
     expect(ids(sortTaskRows(tasks, { key: 'due', dir: 'desc' }, name, () => ''))).toEqual(['theirs', 'mine', 'free']);
     expect(ids(sortTaskRows(tasks, { key: 'status', dir: 'asc' }, name, () => ''))).toEqual(['mine', 'theirs', 'free']);
+  });
+});
+
+describe('atomic column writes', () => {
+  const tasks = [t('a', 'todo', 1000), t('b', 'todo', 2000), t('c', 'todo', 3000), t('x', 'done', 1000)];
+  it('a plain reorder inside a column needs no column write; a status change does', () => {
+    const same = computeMove(tasks, 'c', 'todo', 1)!;
+    expect(needsColumnWrite(tasks[2], same)).toBe(false);
+    const cross = computeMove(tasks, 'a', 'done', 1)!;
+    expect(needsColumnWrite(tasks[0], cross)).toBe(true);
+  });
+  it('a collided column (renumber) needs a column write', () => {
+    const zero = [t('a', 'todo', 0), t('b', 'todo', 0), t('c', 'todo', 0)];
+    const m = computeMove(zero, 'c', 'todo', 1)!;
+    expect(m.renumber.length).toBeGreaterThan(0);
+    expect(needsColumnWrite(zero[2], m)).toBe(true);
+    expect(destinationOrder(zero, m)).toEqual(['a', 'c', 'b']);
+  });
+  it('destinationOrder lists the destination column in its new order (cross-column drop)', () => {
+    const m = computeMove(tasks, 'a', 'done', 1)!;
+    expect(destinationOrder(tasks, m)).toEqual(['x', 'a']);
+    expect(destinationOrder(tasks, computeMove(tasks, 'b', 'in_progress', 0)!)).toEqual(['b']);
   });
 });

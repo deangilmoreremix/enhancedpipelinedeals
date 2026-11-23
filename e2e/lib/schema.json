@@ -207,6 +207,19 @@
                 "security_definer": true
             }
         ],
+        "reorder_tasks": [
+            {
+                "args": "p_status text, p_ids uuid[]",
+                "execute": [
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "integer",
+                "identity": "p_status text, p_ids uuid[]",
+                "volatility": "v",
+                "security_definer": false
+            }
+        ],
         "restore_deals": [
             {
                 "args": "p_ids uuid[]",
@@ -259,6 +272,19 @@
                 "identity": "p_company_ids uuid[]",
                 "volatility": "s",
                 "security_definer": false
+            }
+        ],
+        "merge_companies": [
+            {
+                "args": "p_keep uuid, p_merge_ids uuid[]",
+                "execute": [
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "jsonb",
+                "identity": "p_keep uuid, p_merge_ids uuid[]",
+                "volatility": "v",
+                "security_definer": true
             }
         ],
         "storage_deal_id": [

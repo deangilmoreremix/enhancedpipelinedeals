@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 const mockNavigate = jest.fn();
 let mockAllowed = (_a: string) => true;
 const mockBulkMove = jest.fn(async (ids: string[]) => ids);
-const mockSoftDelete = jest.fn(async () => undefined);
+const mockUndoableDelete = jest.fn(async (ids: string[]) => ids);
 const mockClone = jest.fn(async (_id: string, _o?: unknown) => 'new-1');
 const mockToggleFav = jest.fn(async () => true);
 const mockPush = jest.fn();
@@ -19,6 +19,7 @@ jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
 jest.mock('../contexts/ThemeContext', () => ({ useTheme: () => ({ toggleDarkMode: jest.fn() }) }));
 jest.mock('../config/demoMode', () => ({ isDemoMode: () => true }));
 jest.mock('../services/supabaseService', () => ({ supabase: {}, isSupabaseConfigured: false }));
+jest.mock('../services/undoService', () => ({ undoableDelete: (...a: unknown[]) => (mockUndoableDelete as any)(...a) }));
 jest.mock('../services/dealSearchService', () => ({ searchDeals: async () => [] }));
 jest.mock('../services/semanticSearchService', () => ({ searchContacts: async () => [] }));
 jest.mock('../store/contactStore', () => ({ useContactStore: (sel: any) => sel({ contacts: [] }) }));
@@ -41,7 +42,6 @@ jest.mock('../store/dealStore', () => {
     stages,
     error: null,
     bulkMoveDeals: (...a: unknown[]) => (mockBulkMove as any)(...a),
-    softDeleteDeal: (...a: unknown[]) => (mockSoftDelete as any)(...a),
     cloneDeal: (...a: unknown[]) => (mockClone as any)(...a)
   };
   return { useDealStore: { getState: () => store, subscribe: () => () => undefined } };
@@ -121,9 +121,19 @@ describe('CommandPalette: record-aware group', () => {
     render(<CommandPalette />);
     await openPalette();
     await pick(/^Delete deal/);
-    expect(mockSoftDelete).not.toHaveBeenCalled();
+    expect(mockUndoableDelete).not.toHaveBeenCalled();
     await pick(/^Delete "Big Deal"/);
-    expect(mockSoftDelete).toHaveBeenCalledWith('d1');
+    expect(mockUndoableDelete).toHaveBeenCalledWith(['d1']);
+  });
+
+  it('does not claim success when nothing was deleted', async () => {
+    mockUndoableDelete.mockResolvedValueOnce([]);
+    act(() => setCommandContext({ dealId: 'd1' }));
+    render(<CommandPalette />);
+    await openPalette();
+    await pick(/^Delete deal/);
+    await pick(/^Delete "Big Deal"/);
+    expect(mockPush).not.toHaveBeenCalledWith('success', 'Deal deleted');
   });
 
   it('performs favorite / duplicate / contact / company directly', async () => {

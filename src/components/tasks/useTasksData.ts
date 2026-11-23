@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DealTask, DealTaskStatus, TaskInput, TaskUpdate, createTask, deleteTask, listAllTasks, seedDemoTasks, tasksRemote, taskGateKey, updateTask,
+  DealTask, DealTaskStatus, TaskInput, TaskUpdate, createTask, deleteTask, listAllTasks, reorderTasks, seedDemoTasks, tasksRemote, taskGateKey, updateTask,
 } from '../../services/dealTasksService';
 import { errorMessage } from '../../services/dealRecordShared';
 import { getCurrentDirectoryUser } from '../../services/userDirectoryService';
@@ -10,7 +10,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { toastFailure } from '../../utils/permissionToast';
 import { pushToast } from '../../store/dealRecordStore';
 import type { DirectoryUser } from '../../types';
-import { TaskMove, applyMove, computeMove, nextPosition } from './taskBoardLogic';
+import { TaskMove, applyMove, computeMove, destinationOrder, needsColumnWrite, nextPosition } from './taskBoardLogic';
 
 /** Stand-in for the signed-in user when there is no session (demo mode). */
 export const DEMO_ME: DirectoryUser = { id: 'local-user-you', name: 'You' };
@@ -87,7 +87,7 @@ export function useTasksData() {
     }
   }, [set]);
 
-  /** Drag result: status + position (and neighbours when the column was renumbered), all-or-rollback. */
+  /** Drag result: a plain reorder is one row update; a status change or renumber is one `reorder_tasks` call. Rolls back on failure. */
   const move = useCallback(async (taskId: string, status: DealTaskStatus, index: number) => {
     const current = tasksRef.current;
     const mv: TaskMove | null = computeMove(current, taskId, status, index);
@@ -95,12 +95,15 @@ export function useTasksData() {
     if (!mv || !task || !mv.changed) return;
     set(applyMove(current, mv));
     try {
-      const writes = [updateTask(taskGateKey(task), taskId, { status: mv.status, boardPosition: mv.boardPosition }),
-        ...mv.renumber.map(r => {
-          const t = current.find(x => x.id === r.id)!;
-          return updateTask(taskGateKey(t), r.id, { boardPosition: r.boardPosition });
-        })];
-      await Promise.all(writes);
+      const order = destinationOrder(current, mv);
+      if (needsColumnWrite(task, mv)) {
+        // renumber / cross-column drop: ONE atomic write (connected: reorder_tasks RPC; positions become 1..n)
+        await reorderTasks(mv.status, order);
+        const pos = new Map(order.map((id, i) => [id, i + 1]));
+        set(prev => prev.map(t => (pos.has(t.id) ? { ...t, status: mv.status, boardPosition: pos.get(t.id) } : t)));
+      } else {
+        await updateTask(taskGateKey(task), taskId, { status: mv.status, boardPosition: mv.boardPosition });
+      }
     } catch (err) {
       set(current);
       toastFailure(err, 'edit', 'task', `Could not move task: ${errorMessage(err)}`);

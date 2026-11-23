@@ -126,7 +126,7 @@ export default [{
         await page.reload(); await page.locator('[data-task-id]').first().waitFor();
         ctx.check(await page.locator(`[data-column-status="in_progress"] [data-task-id="${id}"]`).count() === 1, 'moved task stays in In progress after reload');
         // a failing write rolls back and toasts
-        fake.fail('tasks', 'PATCH', 500);
+        fake.fail('reorder_tasks', 'RPC', 500); // a cross-column drop is one atomic reorder_tasks call
         const c2 = cardsIn(page, 'todo').first(); const id2 = await c2.getAttribute('data-task-id');
         await drag(page, c2, page.locator('ul[aria-label="Done tasks"]'));
         await page.waitForTimeout(500);

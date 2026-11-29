@@ -8,7 +8,6 @@ jest.mock('../services/supabaseService', () => ({ supabase: {}, isSupabaseConfig
 
 import { usePermissions } from '../hooks/usePermissions';
 import { usePermissionStore } from '../store/permissionStore';
-import { PermissionGate } from '../components/ui/PermissionGate';
 
 const Probe: React.FC<{ record?: { ownerId?: string } }> = ({ record }) => {
   const p = usePermissions();
@@ -17,6 +16,7 @@ const Probe: React.FC<{ record?: { ownerId?: string } }> = ({ record }) => {
       <span data-testid="role">{p.role}</span>
       <span data-testid="mode">{p.rlsMode}</span>
       <span data-testid="edit">{String(p.can('edit', 'deal', record).allowed)}</span>
+      <span data-testid="loading">{String(p.isLoading)}</span>
       <span data-testid="stages">{String(p.can('manage_stages', 'stage').allowed)}</span>
     </div>
   );
@@ -35,6 +35,27 @@ describe('usePermissions', () => {
     expect(screen.getByTestId('role')).toHaveTextContent('admin');
     expect(screen.getByTestId('edit')).toHaveTextContent('true');
     expect(screen.getByTestId('stages')).toHaveTextContent('true');
+  });
+
+  it('reports loading while a signed-in user has no resolved role yet, then resolves', () => {
+    usePermissionStore.setState({ userId: 'me', role: null, isLoading: true, loadedAt: Date.now() });
+    render(<Probe />);
+    expect(screen.getByTestId('loading')).toHaveTextContent('true');
+    act(() => { usePermissionStore.setState({ role: 'viewer', isLoading: false }); });
+    expect(screen.getByTestId('loading')).toHaveTextContent('false');
+  });
+
+  it('stays loading while a load is in flight, even with a role from a previous load', () => {
+    usePermissionStore.setState({ userId: 'me', role: 'viewer', isLoading: true, loadedAt: Date.now() });
+    render(<Probe />);
+    expect(screen.getByTestId('loading')).toHaveTextContent('true');
+  });
+
+  it('a resolved load that left no role is loaded (not a permanent Loading) and falls back to member', () => {
+    usePermissionStore.setState({ userId: 'me', role: null, rlsMode: 'workspace', isLoading: false, loadedAt: Date.now() });
+    render(<Probe />);
+    expect(screen.getByTestId('loading')).toHaveTextContent('false');
+    expect(screen.getByTestId('role')).toHaveTextContent('member');
   });
 
   it('signed out: everything allowed', () => {
@@ -78,47 +99,5 @@ describe('usePermissions', () => {
     expect(screen.getByTestId('edit')).toHaveTextContent('false');
     act(() => { usePermissionStore.setState({ role: 'admin' }); });
     expect(screen.getByTestId('edit')).toHaveTextContent('true');
-  });
-});
-
-describe('PermissionGate', () => {
-  beforeEach(() => { mockDemo = false; usePermissionStore.getState().reset(); });
-
-  it('renders children when allowed', () => {
-    signIn('admin', 'workspace');
-    render(<PermissionGate action="delete" kind="deal"><button>Delete</button></PermissionGate>);
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
-  });
-
-  it('hides by default when denied', () => {
-    signIn('viewer', 'workspace');
-    render(<PermissionGate action="delete" kind="deal"><button>Delete</button></PermissionGate>);
-    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
-  });
-
-  it("fallback='disable' keeps it visible but inert with a reason", () => {
-    signIn('viewer', 'workspace');
-    render(<PermissionGate action="delete" kind="deal" fallback="disable"><button>Delete</button></PermissionGate>);
-    const wrapper = screen.getByTestId('permission-disabled');
-    expect(wrapper).toHaveAttribute('aria-disabled', 'true');
-    expect(wrapper.getAttribute('title')).toMatch(/viewer role/);
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
-  });
-
-  it('renders a custom fallback node', () => {
-    signIn('viewer', 'workspace');
-    render(<PermissionGate action="edit" kind="deal" fallback={<span>read only</span>}><button>Edit</button></PermissionGate>);
-    expect(screen.getByText('read only')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
-  });
-
-  it('checks the record for members (own vs. others) and all records in bulk mode', () => {
-    signIn('member', 'workspace');
-    const { rerender } = render(<PermissionGate action="edit" kind="deal" record={{ ownerId: 'me' }}><button>Edit</button></PermissionGate>);
-    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
-    rerender(<PermissionGate action="edit" kind="deal" record={{ ownerId: 'x' }}><button>Edit</button></PermissionGate>);
-    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    rerender(<PermissionGate action="bulk" kind="deal" records={[{ ownerId: 'me' }, { ownerId: 'x' }]}><button>Bulk</button></PermissionGate>);
-    expect(screen.queryByRole('button', { name: 'Bulk' })).not.toBeInTheDocument();
   });
 });

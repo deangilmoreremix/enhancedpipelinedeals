@@ -1,5 +1,8 @@
 import type { Deal, PipelineStage } from '../../types';
 import { toCsv } from '../../utils/csv';
+import type { CustomFieldValue, DealFieldDefinition } from '../../types/customFields';
+import { isComputedType } from '../../types/customFields';
+import { validateCustomValue } from '../../utils/customFieldValidation';
 
 export type ImportField = 'title' | 'company' | 'contact' | 'value' | 'stage' | 'probability' | 'priority' | 'dueDate' | 'notes' | 'tags';
 
@@ -24,14 +27,39 @@ export const IMPORT_FIELDS: ImportFieldDef[] = [
   { id: 'tags', label: 'Tags', synonyms: ['tags', 'tag', 'labels', 'label', 'categories', 'category'] }
 ];
 
-/** Mapping for each file column (by index): the deal field it feeds, or '' to skip it. */
-export type ColumnMapping = Array<ImportField | ''>;
+/** `cf:<definition key>`: a file column that feeds a deal custom field. */
+export type CustomImportField = `cf:${string}`;
+
+/** Mapping for each file column (by index): the deal field (or custom field) it feeds, or '' to skip it. */
+export type ColumnMapping = Array<ImportField | CustomImportField | ''>;
+
+/**
+ * Custom fields an import can write: active DEAL fields of a stored type (formulas are computed). Contact / company
+ * definitions are never importable here (their keys must not leak into a deal's customFields); a definition
+ * without entityType is a legacy deal field.
+ */
+export const importableCustomFields = (defs: DealFieldDefinition[] = []): DealFieldDefinition[] =>
+  defs.filter(d => (d.entityType ?? 'deal') === 'deal' && d.isActive && !isComputedType(d.type));
+
+/** Importable custom-field definitions keyed by their mapping value (`cf:<key>`). */
+export const buildCustomFieldMap = (defs: DealFieldDefinition[] = []): Map<string, DealFieldDefinition> =>
+  new Map(importableCustomFields(defs).map(d => [`cf:${d.key}`, d]));
+
+const customMapCache = new WeakMap<DealFieldDefinition[], Map<string, DealFieldDefinition>>();
+const customMapFor = (ctx: NormalizeContext): Map<string, DealFieldDefinition> => {
+  if (ctx.customFieldMap) return ctx.customFieldMap;
+  const defs = ctx.customFieldDefs;
+  if (!defs) return new Map();
+  let m = customMapCache.get(defs);
+  if (!m) { m = buildCustomFieldMap(defs); customMapCache.set(defs, m); }
+  return m;
+};
 
 export const normalizeHeader = (h: string): string => h.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 const MAPPING_KEY = 'deal_import_mapping_v1';
 
-type SavedMapping = Record<string, ImportField | ''>;
+type SavedMapping = Record<string, ImportField | CustomImportField | ''>;
 
 const readSaved = (): SavedMapping => {
   try {
@@ -43,29 +71,39 @@ const readSaved = (): SavedMapping => {
   }
 };
 
-/** Remember header -> field choices for the next import. */
-export function saveMappingPreference(headers: string[], mapping: ColumnMapping): void {
+/**
+ * Remember header -> field choices for the next import. With `touched` (column indexes the user changed), a column
+ * left unmapped that the user never touched is not written, so it never persists a '' that would suppress a later auto-match.
+ */
+export function saveMappingPreference(headers: string[], mapping: ColumnMapping, touched?: ReadonlySet<number>): void {
   try {
     if (typeof localStorage === 'undefined') return;
     const saved = readSaved();
-    headers.forEach((h, i) => { const k = normalizeHeader(h); if (k) saved[k] = mapping[i] ?? ''; });
+    headers.forEach((h, i) => {
+      const k = normalizeHeader(h);
+      if (!k) return;
+      const v = mapping[i] ?? '';
+      if (v === '' && touched && !touched.has(i)) return;
+      saved[k] = v;
+    });
     localStorage.setItem(MAPPING_KEY, JSON.stringify(saved));
   } catch {
     /* storage unavailable */
   }
 }
 
-/** Best-guess mapping: saved preference first, then exact synonym match, then partial match. Each field is used once. */
-export function autoMapHeaders(headers: string[], useSaved = true): ColumnMapping {
+/** Best-guess mapping: saved preference first, then exact synonym match, then partial match, then custom field label / key. Each field is used once. */
+export function autoMapHeaders(headers: string[], useSaved = true, customDefs: DealFieldDefinition[] = []): ColumnMapping {
   const result: ColumnMapping = headers.map(() => '');
-  const taken = new Set<ImportField>();
+  const taken = new Set<string>();
+  const customs = importableCustomFields(customDefs);
   const norm = headers.map(normalizeHeader);
   const saved = useSaved ? readSaved() : {};
 
   // 1. saved preferences
   norm.forEach((h, i) => {
     const pref = saved[h];
-    if (pref && !taken.has(pref) && IMPORT_FIELDS.some(f => f.id === pref)) { result[i] = pref; taken.add(pref); }
+    if (pref && !taken.has(pref) && (IMPORT_FIELDS.some(f => f.id === pref) || customs.some(d => `cf:${d.key}` === pref))) { result[i] = pref; taken.add(pref); }
   });
   // 2. exact synonym
   IMPORT_FIELDS.forEach(field => {
@@ -78,6 +116,15 @@ export function autoMapHeaders(headers: string[], useSaved = true): ColumnMappin
     if (taken.has(field.id)) return;
     const idx = norm.findIndex((h, i) => result[i] === '' && !(h in saved) && h.length > 0 && field.synonyms.some(s => s.length >= 4 && h.includes(s)));
     if (idx >= 0) { result[idx] = field.id; taken.add(field.id); }
+  });
+  // 4. still-unmapped headers that match a custom field label / key become custom field columns (after every built-in
+  //    exact / partial match, so existing mappings such as 'Account Notes' -> notes never change)
+  customs.forEach(d => {
+    const ck = `cf:${d.key}`;
+    if (taken.has(ck)) return;
+    const labels = [normalizeHeader(d.label), normalizeHeader(d.key)];
+    const idx2 = norm.findIndex((h, i) => result[i] === '' && h.length > 0 && labels.includes(h) && !(h in saved && saved[h] === ''));
+    if (idx2 >= 0) { result[idx2] = ck as CustomImportField; taken.add(ck); }
   });
   return result;
 }
@@ -188,6 +235,10 @@ export interface NormalizeContext {
   /** normalised unknown stage text -> existing stage key | NEW_STAGE */
   stageResolution: Record<string, string>;
   defaultStage: string;
+  /** Deal custom field definitions: columns mapped to `cf:<key>` are validated and stored in `customFields`. */
+  customFieldDefs?: DealFieldDefinition[];
+  /** Pre-built `cf:<key>` -> definition map (build once per import with buildCustomFieldMap); derived from customFieldDefs when absent. */
+  customFieldMap?: Map<string, DealFieldDefinition>;
 }
 
 export const NEW_STAGE = '__new__';
@@ -262,6 +313,23 @@ export function normalizeRow(raw: string[], rowNumber: number, mapping: ColumnMa
     }
   }
 
+  // custom field columns (definition resolved once per mapped column, not per row)
+  const customFields: Record<string, CustomFieldValue> = {};
+  const customDefs = customMapFor(ctx);
+  mapping.forEach((m, idx) => {
+    if (typeof m !== 'string' || !m.startsWith('cf:')) return;
+    const def = customDefs.get(m);
+    const rawCell = (raw[idx] ?? '').trim();
+    if (!def || rawCell === '') return;
+    // spreadsheet text rarely matches option casing: resolve case-insensitively to the canonical option
+    const options = def.options ?? []; // legacy / localStorage definitions may lack options
+    const canon = (t: string) => options.find(o => o.toLowerCase() === t.toLowerCase()) ?? t;
+    const input = def.type === 'multi_select' ? parseTags(rawCell).map(canon) : def.type === 'select' ? canon(rawCell) : rawCell;
+    const r = validateCustomValue(def, input);
+    if (!r.ok) errors.push(r.error.includes(def.label) ? r.error : `${def.label}: ${r.error}`);
+    else if (r.value !== null) customFields[def.key] = r.value;
+  });
+
   const stageProbability = ctx.stages.find(s => s.key === stage)?.probability;
   const tags = parseTags(get('tags') ?? '');
   const notes = get('notes') ?? '';
@@ -281,7 +349,8 @@ export function normalizeRow(raw: string[], rowNumber: number, mapping: ColumnMa
       priority,
       ...(dueDate ? { dueDate } : {}),
       ...(notes ? { notes } : {}),
-      ...(tags.length > 0 ? { tags } : {})
+      ...(tags.length > 0 ? { tags } : {}),
+      ...(Object.keys(customFields).length > 0 ? { customFields } : {})
     }
   };
 }

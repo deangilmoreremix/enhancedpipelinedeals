@@ -345,7 +345,7 @@ export class WorkflowExecutionEngine {
           title: String(f.title ?? cfg.title ?? action.name ?? 'Follow up'),
           notes: f.notes ?? null,
           due_date: typeof f.dueInDays === 'number' ? new Date(Date.now() + f.dueInDays * 86_400_000).toISOString() : null,
-          status: 'open',
+          status: 'todo',
           deal_id: dealId,
           created_by_agent: true
         };

@@ -7,7 +7,12 @@ import { Deal, ViewFilter, ViewColumn, ExportTemplate } from '../types';
 import { Contact } from '../types/contact';
 import * as ExcelJS from 'exceljs';
 import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import type { Company } from '../types';
+import type { DealFieldDefinition } from '../types/customFields';
+import type { CompanyRollup } from '../utils/rollups';
+import { customExportColumns, exportDefinitions } from './customFieldExport';
+import autoTable from 'jspdf-autotable';
+import { XmlField, toXml, uniqueXmlNames } from './exportXml';
 
 export interface ExportOptions {
   format: 'json' | 'csv' | 'xlsx' | 'pdf' | 'xml';
@@ -19,7 +24,16 @@ export interface ExportOptions {
   template?: ExportTemplate;
   customColumns?: ViewColumn[];
   filters?: ViewFilter[];
+  /** Custom field definitions to export as extra columns (default: the active ones of the exported record type). */
+  customFieldDefs?: DealFieldDefinition[];
+  /** Company rollup rows by company id (companies export). */
+  rollups?: Map<string, CompanyRollup>;
 }
+
+const csvCell = (cell: unknown): string => {
+  const str = String(cell ?? '');
+  return str.includes(',') || str.includes('"') || str.includes('\n') ? `"${str.replace(/"/g, '""')}"` : str;
+};
 
 export interface ExportProgress {
   current: number;
@@ -93,6 +107,54 @@ class ExportService {
     }
   }
 
+  /** Export companies (csv | json | xml | pdf data URI | xlsx base64) with one column per active custom field (rollups computed). */
+  async exportCompanies(companies: Company[], options: ExportOptions): Promise<string> {
+    const custom = customExportColumns<Company>('company', await exportDefinitions('company', options.customFieldDefs), { rollups: options.rollups });
+    const base = ['id', 'name', 'industry', 'website', 'domain', 'size', 'revenue', 'phone', 'address', 'notes', 'ownerId', 'createdAt', 'updatedAt'] as const;
+    const baseCell = (c: Company, k: (typeof base)[number]): string => {
+      const v = c[k];
+      return v instanceof Date ? v.toISOString() : v === undefined || v === null ? '' : String(v).replace(/\r?\n/g, ' ');
+    };
+    const rows = companies.map(c => [...base.map(k => baseCell(c, k)), ...custom.cells(c)]);
+    const headers = [...base, ...custom.headers];
+    if (options.format === 'json') {
+      return JSON.stringify({
+        metadata: options.includeMetadata ? { exportDate: new Date().toISOString(), totalRecords: companies.length, version: '1.0' } : undefined,
+        companies: rows.map(r => Object.fromEntries(headers.map((h, i) => [h, r[i]]))),
+      }, null, 2);
+    }
+    if (options.format === 'xml') {
+      const names = uniqueXmlNames(custom.columns.map(c => c.key));
+      return toXml({
+        metadata: options.includeMetadata ? { exportDate: new Date().toISOString(), totalRecords: companies.length, version: '1.0' } : undefined,
+        companies: companies.map(c => {
+          const el: Record<string, unknown> = {};
+          base.forEach(k => { const v = baseCell(c, k); if (v !== '') el[k] = v; });
+          if (custom.columns.length > 0) el.customFields = this.customXml(custom, names, c);
+          return el;
+        }),
+      });
+    }
+    if (options.format === 'pdf') {
+      const cols = ['name', 'industry', 'domain', 'size', 'phone'] as const;
+      return this.buildPdf(
+        'Companies Export',
+        [...cols.map(k => this.formatColumnHeader(k)), ...custom.headers],
+        companies.map(c => [...cols.map(k => baseCell(c, k)), ...custom.cells(c)]),
+        options,
+      );
+    }
+    if (options.format === 'xlsx') {
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Companies');
+      sheet.addRow(headers);
+      sheet.getRow(1).font = { bold: true };
+      rows.forEach(r => sheet.addRow(r));
+      return this.arrayBufferToBase64(await workbook.xlsx.writeBuffer() as ArrayBuffer);
+    }
+    return [headers, ...rows].map(r => r.map(csvCell).join(',')).join('\n');
+  }
+
   private async exportToJSON(
     deals: Deal[], 
     options: ExportOptions, 
@@ -144,10 +206,11 @@ class ExportService {
     options: ExportOptions, 
     onProgress?: (progress: ExportProgress) => void
   ): Promise<string> {
+    const custom = customExportColumns<Deal>('deal', await exportDefinitions('deal', options.customFieldDefs));
     const headers = [
       'id', 'title', 'company', 'contact', 'contactId', 'value', 'stage', 
       'probability', 'priority', 'dueDate', 'notes', 'tags', 'lastActivity',
-      'isFavorite', 'createdAt', 'updatedAt'
+      'isFavorite', 'createdAt', 'updatedAt', ...custom.headers
     ];
 
     const rows = deals.map((deal, index) => {
@@ -174,12 +237,13 @@ class ExportService {
         deal.lastActivity || '',
         deal.isFavorite || false,
         deal.createdAt.toISOString(),
-        deal.updatedAt.toISOString()
+        deal.updatedAt.toISOString(),
+        ...custom.cells(deal)
       ];
     });
 
     const csvContent = [
-      headers.join(','),
+      headers.map(csvCell).join(','),
       ...rows.map(row => row.map(cell => {
         const cellStr = String(cell);
         return cellStr.includes(',') || cellStr.includes('"') || cellStr.includes('\n')
@@ -209,12 +273,13 @@ class ExportService {
       'priority', 'dueDate', 'notes', 'createdAt', 'updatedAt'
     ];
 
-    // Set up worksheet columns
-    worksheet.columns = columns.map(col => ({
-      header: this.formatColumnHeader(col),
-      key: col,
-      width: this.getColumnWidth(col)
-    }));
+    const custom = customExportColumns<Deal>('deal', await exportDefinitions('deal', options.customFieldDefs));
+
+    // Set up worksheet columns (custom fields follow the built-in ones)
+    worksheet.columns = [
+      ...columns.map(col => ({ header: this.formatColumnHeader(col), key: col, width: this.getColumnWidth(col) })),
+      ...custom.columns.map(c => ({ header: c.header, key: `cf:${c.key}`, width: 18 })),
+    ];
 
     // Add data rows
     deals.forEach((deal, index) => {
@@ -229,6 +294,8 @@ class ExportService {
       columns.forEach(col => {
         rowData[col] = this.formatCellValue(deal, col);
       });
+      const customCells = custom.cells(deal);
+      custom.columns.forEach((c, i) => { rowData[`cf:${c.key}`] = customCells[i]; });
       worksheet.addRow(rowData);
     });
 
@@ -251,50 +318,42 @@ class ExportService {
     options: ExportOptions,
     onProgress?: (progress: ExportProgress) => void
   ): Promise<string> {
-    const doc = new jsPDF();
-
-    // Add title
-    doc.setFontSize(16);
-    doc.text('Deals Export', 20, 20);
-
-    // Add metadata
-    if (options.includeMetadata) {
-      doc.setFontSize(10);
-      doc.text(`Generated: ${new Date().toLocaleString()}`, 20, 35);
-      doc.text(`Total Records: ${deals.length}`, 20, 45);
-    }
-
-    // Prepare table data
+    // Prepare table data: built-in columns, then one column per active custom field (label as header)
     const columns = options.template?.fields || [
       'title', 'company', 'contact', 'value', 'stage', 'probability'
     ];
+    const custom = customExportColumns<Deal>('deal', await exportDefinitions('deal', options.customFieldDefs));
+    const headers = [...columns.map(col => this.formatColumnHeader(col)), ...custom.headers];
+    const data = deals.map(deal => [
+      ...columns.map(col => String(this.formatCellValue(deal, col) || '')),
+      ...custom.cells(deal),
+    ]);
 
-    const headers = columns.map(col => this.formatColumnHeader(col));
-    const data = deals.map(deal =>
-      columns.map(col => String(this.formatCellValue(deal, col) || ''))
-    );
-
-    // Add table
-    (doc as any).autoTable({
-      head: [headers],
-      body: data,
-      startY: options.includeMetadata ? 55 : 30,
-      styles: {
-        fontSize: 8,
-        cellPadding: 2
-      },
-      headStyles: {
-        fillColor: [230, 230, 250],
-        textColor: 0,
-        fontStyle: 'bold'
-      },
-      alternateRowStyles: {
-        fillColor: [245, 245, 245]
-      }
-    });
-
+    const out = this.buildPdf('Deals Export', headers, data, options);
     onProgress?.({ current: deals.length, total: deals.length, status: 'complete', message: 'Export complete' });
+    return out;
+  }
 
+  /** Table PDF: landscape above 6 columns, smaller type and column-wise page breaks for very wide tables. */
+  private buildPdf(title: string, headers: string[], body: string[][], options: ExportOptions): string {
+    const doc = new jsPDF({ orientation: headers.length > 6 ? 'landscape' : 'portrait' });
+    doc.setFontSize(16);
+    doc.text(title, 20, 20);
+    if (options.includeMetadata) {
+      doc.setFontSize(10);
+      doc.text(`Generated: ${new Date().toLocaleString()}`, 20, 35);
+      doc.text(`Total Records: ${body.length}`, 20, 45);
+    }
+    const wide = headers.length > 12;
+    autoTable(doc, {
+      head: [headers],
+      body,
+      startY: options.includeMetadata ? 55 : 30,
+      styles: { fontSize: headers.length > 10 ? 6 : 8, cellPadding: 2, overflow: 'linebreak' },
+      headStyles: { fillColor: [230, 230, 250], textColor: 0, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [245, 245, 245] },
+      ...(wide ? { horizontalPageBreak: true, horizontalPageBreakRepeat: 0 } : {}),
+    });
     return doc.output('datauristring');
   }
 
@@ -303,6 +362,8 @@ class ExportService {
     options: ExportOptions,
     onProgress?: (progress: ExportProgress) => void
   ): Promise<string> {
+    const custom = customExportColumns<Deal>('deal', await exportDefinitions('deal', options.customFieldDefs));
+    const customNames = uniqueXmlNames(custom.columns.map(c => c.key));
     const exportData = {
       metadata: options.includeMetadata ? {
         exportDate: new Date().toISOString(),
@@ -330,7 +391,8 @@ class ExportService {
           dueDate: deal.dueDate?.toISOString(),
           notes: deal.notes,
           tags: deal.tags,
-          customFields: deal.customFields,
+          // one element per active custom field definition (computed values included), same text as the CSV path
+          customFields: custom.columns.length > 0 ? this.customXml(custom, customNames, deal) : undefined,
           socialProfiles: deal.socialProfiles,
           lastActivity: deal.lastActivity,
           isFavorite: deal.isFavorite,
@@ -412,10 +474,11 @@ class ExportService {
     options: ExportOptions, 
     onProgress?: (progress: ExportProgress) => void
   ): Promise<string> {
+    const custom = customExportColumns<Contact>('contact', await exportDefinitions('contact', options.customFieldDefs));
     const headers = [
       'id', 'firstName', 'lastName', 'name', 'email', 'phone', 'title', 'company',
       'industry', 'status', 'interestLevel', 'sources', 'notes', 'tags', 'aiScore',
-      'lastConnected', 'isFavorite', 'isTeamMember', 'role', 'createdAt', 'updatedAt'
+      'lastConnected', 'isFavorite', 'isTeamMember', 'role', 'createdAt', 'updatedAt', ...custom.headers
     ];
 
     const rows = contacts.map((contact, index) => {
@@ -447,12 +510,13 @@ class ExportService {
         contact.isTeamMember || false,
         contact.role || '',
         contact.createdAt.toISOString(),
-        contact.updatedAt.toISOString()
+        contact.updatedAt.toISOString(),
+        ...custom.cells(contact)
       ];
     });
 
     const csvContent = [
-      headers.join(','),
+      headers.map(csvCell).join(','),
       ...rows.map(row => row.map(cell => {
         const cellStr = String(cell);
         return cellStr.includes(',') || cellStr.includes('"') || cellStr.includes('\n')
@@ -537,34 +601,15 @@ class ExportService {
   }
 
   private objectToXML(obj: any, rootName = 'root'): string {
-    const convertToXML = (obj: any, name: string, indent = ''): string => {
-      if (obj === null || obj === undefined) return '';
+    return toXml(obj, rootName);
+  }
 
-      if (typeof obj === 'object' && !Array.isArray(obj)) {
-        let xml = `${indent}<${name}>\n`;
-        for (const [key, value] of Object.entries(obj)) {
-          xml += convertToXML(value, key, indent + '  ');
-        }
-        xml += `${indent}</${name}>\n`;
-        return xml;
-      } else if (Array.isArray(obj)) {
-        let xml = '';
-        for (const item of obj) {
-          xml += convertToXML(item, name.replace(/s$/, ''), indent);
-        }
-        return xml;
-      } else {
-        const escapedValue = String(obj)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#39;');
-        return `${indent}<${name}>${escapedValue}</${name}>\n`;
-      }
-    };
-
-    return `<?xml version="1.0" encoding="UTF-8"?>\n${convertToXML(obj, rootName)}`;
+  /** `<customFields><tier label="Customer tier">Gold</tier>...</customFields>` for one record. */
+  private customXml<R extends { id: string }>(
+    custom: { columns: Array<{ header: string }>; cells: (record: R) => string[] }, names: string[], record: R,
+  ): Record<string, XmlField> {
+    const cells = custom.cells(record);
+    return Object.fromEntries(custom.columns.map((c, i) => [names[i], new XmlField(cells[i], { label: c.header })]));
   }
 }
 

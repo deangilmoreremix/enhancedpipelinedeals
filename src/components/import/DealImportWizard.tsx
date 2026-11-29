@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Download, FileUp, Upload } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -13,6 +13,9 @@ import {
   NEW_STAGE,
   NormalizedRow,
   autoMapHeaders,
+  buildCustomFieldMap,
+  CustomImportField,
+  importableCustomFields,
   buildErrorCsv,
   buildTemplateCsv,
   dealKey,
@@ -20,6 +23,7 @@ import {
   saveMappingPreference
 } from './dealImportMapping';
 import { downloadTextFile } from './downloadFile';
+import { useFieldDefinitions } from '../deals/fields/useFieldDefinitions';
 
 type Step = 'upload' | 'map' | 'preview' | 'importing' | 'result';
 type DuplicatePolicy = 'skip' | 'update' | 'import';
@@ -62,6 +66,9 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
   const createDeal = useDealStore(s => s.createDeal);
   const updateDeal = useDealStore(s => s.updateDeal);
   const addStage = useDealStore(s => s.addStage);
+  const { definitions: fieldDefs } = useFieldDefinitions('deal', { lazy: true });
+  const customFieldDefs = useMemo(() => importableCustomFields(fieldDefs), [fieldDefs]);
+  const customFieldMap = useMemo(() => buildCustomFieldMap(customFieldDefs), [customFieldDefs]);
 
   const [step, setStep] = useState<Step>('upload');
   const [fileName, setFileName] = useState('');
@@ -69,6 +76,10 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mapping, setMapping] = useState<ColumnMapping>([]);
+  /** Columns the user changed by hand: never auto-overridden and the only unmapped ones persisted as ''. */
+  const [touched, setTouched] = useState<ReadonlySet<number>>(new Set());
+  /** Columns auto-matched to a custom field (shown with an "auto-matched" badge until the user changes them). */
+  const [autoCustom, setAutoCustom] = useState<ReadonlySet<number>>(new Set());
   const [stageResolution, setStageResolution] = useState<Record<string, string>>({});
   const [policy, setPolicy] = useState<DuplicatePolicy>('skip');
   const [progress, setProgress] = useState({ done: 0, total: 0 });
@@ -81,7 +92,7 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
   const defaultStage = (sortedStages.find(s => s.visible) ?? sortedStages[0])?.key ?? 'lead';
 
   const reset = useCallback(() => {
-    setStep('upload'); setFileName(''); setTable(null); setError(null); setLoading(false); setMapping([]);
+    setStep('upload'); setFileName(''); setTable(null); setError(null); setLoading(false); setMapping([]); setTouched(new Set()); setAutoCustom(new Set());
     setStageResolution({}); setPolicy('skip'); setProgress({ done: 0, total: 0 }); setSummary(null); setErrorCsv(null);
     cancelRef.current = false;
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -97,7 +108,10 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
       const parsed = await parseImportFile(file);
       setTable(parsed);
       setFileName(file.name);
-      setMapping(autoMapHeaders(parsed.headers));
+      const auto = autoMapHeaders(parsed.headers, true, customFieldDefs);
+      setMapping(auto);
+      setTouched(new Set());
+      setAutoCustom(new Set(auto.flatMap((m, i) => (m.startsWith('cf:') ? [i] : []))));
       setStep('map');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not read the file');
@@ -106,14 +120,31 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
     }
   };
 
-  const setColumnField = (col: number, field: ImportField | '') => {
+  // The lazy custom-field definitions can arrive after the one-shot auto-map: map the still-unmapped, untouched
+  // columns that match a custom field now (never overriding a column the user changed or one already mapped).
+  useEffect(() => {
+    if (!table || step !== 'map' || customFieldDefs.length === 0) return;
+    const auto = autoMapHeaders(table.headers, true, customFieldDefs);
+    const fill: Array<[number, string]> = [];
+    const used = new Set<string>(mapping);
+    auto.forEach((m, i) => {
+      if (m.startsWith('cf:') && (mapping[i] ?? '') === '' && !touched.has(i) && !used.has(m)) { fill.push([i, m]); used.add(m); }
+    });
+    if (!fill.length) return;
+    setMapping(prev => prev.map((f, i) => { const hit = fill.find(([c]) => c === i); return hit && f === '' ? hit[1] as CustomImportField : f; }));
+    setAutoCustom(prev => new Set([...prev, ...fill.map(([c]) => c)]));
+  }, [customFieldDefs, table, step, mapping, touched]);
+
+  const setColumnField = (col: number, field: ImportField | CustomImportField | '') => {
+    setTouched(prev => new Set(prev).add(col));
+    setAutoCustom(prev => { const n = new Set(prev); n.delete(col); return n; });
     setMapping(prev => prev.map((f, i) => (i === col ? field : field !== '' && f === field ? '' : f)));
   };
 
   // ---- preview model ----------------------------------------------------------
   const preview = useMemo(() => {
     if (!table || step === 'upload' || step === 'map') return null;
-    const ctx = { stages: sortedStages, stageResolution, defaultStage };
+    const ctx = { stages: sortedStages, stageResolution, defaultStage, customFieldDefs, customFieldMap };
     const rows: NormalizedRow[] = table.rows.map((r, i) => normalizeRow(r, i + 1, mapping, ctx));
 
     const existing = new Map<string, Deal>();
@@ -135,7 +166,7 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
       if (r.unknownStage) unknownStages.set(r.unknownStage.toLowerCase().replace(/[^a-z0-9]+/g, ''), r.unknownStage);
     });
     return { rows, statuses, existing, unknownStages };
-  }, [table, step, mapping, sortedStages, stageResolution, defaultStage, dealsMap]);
+  }, [table, step, mapping, sortedStages, stageResolution, defaultStage, dealsMap, customFieldDefs, customFieldMap]);
 
   const counts = useMemo(() => {
     const c = { ok: 0, error: 0, duplicate: 0, 'file-duplicate': 0 };
@@ -148,7 +179,7 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
   // ---- import -------------------------------------------------------------------
   const runImport = async () => {
     if (!preview || !table) return;
-    saveMappingPreference(table.headers, mapping);
+    saveMappingPreference(table.headers, mapping, touched);
     cancelRef.current = false;
     setStep('importing');
 
@@ -184,6 +215,7 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
         const prop = UPDATE_PROPS[field];
         if (prop) (updates as Record<string, unknown>)[prop] = (deal as unknown as Record<string, unknown>)[prop];
       });
+      if (deal.customFields) updates.customFields = { ...(existing.customFields ?? {}), ...deal.customFields };
       items.push({ row: r.row, action: 'update', existingId: existing.id, data: updates });
     });
 
@@ -289,12 +321,20 @@ export const DealImportWizard: React.FC<DealImportWizardProps> = ({ isOpen, onCl
                       <select
                         aria-label={`Map column ${h || i + 1}`}
                         value={mapping[i] ?? ''}
-                        onChange={(e) => setColumnField(i, e.target.value as ImportField | '')}
+                        onChange={(e) => setColumnField(i, e.target.value as ImportField | CustomImportField | '')}
                         className={SELECT_CLASS}
                       >
                         <option value="">Do not import</option>
                         {IMPORT_FIELDS.map(f => <option key={f.id} value={f.id}>{f.label}{f.required ? ' *' : ''}</option>)}
+                        {customFieldDefs.length > 0 && (
+                          <optgroup label="Custom fields">
+                            {customFieldDefs.map(d => <option key={d.key} value={`cf:${d.key}`}>{d.label}</option>)}
+                          </optgroup>
+                        )}
                       </select>
+                      {autoCustom.has(i) && (mapping[i] ?? '').startsWith('cf:') && (
+                        <span className="ml-2 text-xs text-blue-600 dark:text-blue-400" data-testid={`auto-custom-${i}`}>auto-matched</span>
+                      )}
                     </td>
                   </tr>
                 ))}

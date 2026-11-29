@@ -244,6 +244,18 @@ export default async function ({ t, openai, supa, loadFunction }) {
     const out = reqs().at(-1).input.find((i) => i.type === 'function_call_output' && i.call_id === 'call_send');
     assert.ok(out && /queued/.test(JSON.stringify(out.output)), 'tool result returned to the model');
   });
+  await t('sdr-agent (end to end): a prompt-injected send_sdr_message for a FOREIGN lead_id is approved by the human but still refused by the tool; run state context cannot be forged', async () => {
+    seed(supa); openai.reset();
+    supa.insert('contacts', { id: 'c-foreign', name: 'Other', workspace_id: 'ws-2' });
+    openai.script((b) => (b.input.some((i) => i.type === 'function_call_output') ? undefined : { toolCall: { call_id: 'call_inj', ...sendCall({ lead_id: 'c-foreign' }) } }));
+    const first = await readSSE(await callV2(sdr, { body: { agentId: 'sdr-cold-email', leadId: 'c1' } }));
+    const ap = first.frames.find((f) => f !== '[DONE]' && f.type === 'approval_required');
+    assert.ok(ap, JSON.stringify(first.frames).slice(0, 400));
+    await readSSE(await callV2(sdr, { body: { agentId: 'sdr-cold-email', leadId: 'c1', resume: { state: ap.state, decisions: [{ callId: 'call_inj', approve: true }] } } }));
+    assert.equal(supa.table('outbound_messages').length, 0, 'nothing queued for the foreign lead');
+    const out = reqs().at(-1).input.find((i) => i.type === 'function_call_output' && i.call_id === 'call_inj');
+    assert.ok(out && /outside the authorised lead/.test(JSON.stringify(out.output)), JSON.stringify(out));
+  });
   await t('sdr-agent resume with approve:false (reject) -> nothing queued, run continues', async () => {
     seed(supa); openai.reset();
     openai.script(() => ({ toolCall: { call_id: 'call_send2', ...sendCall() } }));
@@ -325,18 +337,61 @@ export default async function ({ t, openai, supa, loadFunction }) {
   });
 
   // ---------------- individual tools (executed directly with the stub DB)
-  const exec = async (tool, input) => JSON.parse(await tool.invoke({ context: {} }, JSON.stringify(input)).then((x) => (typeof x === 'string' ? x : JSON.stringify(x))));
+  const exec = async (tool, input, ctx = { leadId: 'c1', dealId: null }) => JSON.parse(await tool.invoke({ context: ctx }, JSON.stringify(input)).then((x) => (typeof x === 'string' ? x : JSON.stringify(x))));
   await t('tool get_lead_context: contact + open deals (closed filtered) + activities; unknown lead -> error', async () => {
     seed(supa);
     supa.insert('deals', { id: 'd2', title: 'Old', stage: 'closed-won', contact_id: 'c1' });
     const r = await exec(agents.getLeadContext, { lead_id: 'c1' });
     assert.equal(r.contact.name, 'Grace Hopper'); assert.deepEqual(r.open_deals.map((d) => d.id), ['d1']); assert.equal(r.recent_activity.length, 1);
-    assert.equal((await exec(agents.getLeadContext, { lead_id: 'nope' })).error, 'Lead not found');
+    assert.equal((await exec(agents.getLeadContext, { lead_id: 'nope' }, { leadId: 'nope' })).error, 'Lead not found');
   });
   await t('tool create_followup_task inserts a task', async () => {
     seed(supa);
     const r = await exec(agents.createFollowupTask, { lead_id: 'c1', title: 'Call', due_date: null, notes: null });
     assert.equal(r.success, true); assert.equal(supa.table('tasks')[0].title, 'Call');
+    assert.equal(supa.table('tasks')[0].status, 'todo', "tasks.status CHECK is todo|in_progress|done: never 'open'");
+  });
+  // ---------------- every tool call is bound to the lead the caller was authorised for (tools run with the service role)
+  await t('SDR tools reject a model-supplied lead_id / deal_id outside the authorised contact (prompt-injection: foreign tenant records untouched)', async () => {
+    seed(supa);
+    supa.insert('contacts', { id: 'c-foreign', name: 'Other Tenant', workspace_id: 'ws-2' });
+    supa.insert('deals', { id: 'd-foreign', title: 'Foreign deal', stage: 'proposal', contact_id: 'c-foreign', workspace_id: 'ws-2' });
+    const n = (tbl) => supa.table(tbl).length;
+    const before = { tasks: n('tasks'), calendar_events: n('calendar_events'), activities: n('activities'), outbound_messages: n('outbound_messages'), autopilot_state: n('autopilot_state') };
+    const bad = (r) => assert.match(r.error ?? '', /outside the authorised lead/, JSON.stringify(r));
+    bad(await exec(agents.getLeadContext, { lead_id: 'c-foreign' }));
+    bad(await exec(agents.createFollowupTask, { lead_id: 'c-foreign', title: 'x', due_date: null, notes: null }));
+    bad(await exec(agents.scheduleMeeting, { lead_id: 'c-foreign', start_iso: '2026-12-01T15:00:00Z', duration_minutes: 30, title: 'x' }));
+    bad(await exec(agents.logAutopilotState, { lead_id: 'c-foreign', state_json: '{}' }));
+    bad(await exec(agents.saveActivity, { lead_id: 'c-foreign', type: 'note', description: 'x' }));
+    bad(await exec(agents.queueOutboundMessage, { lead_id: 'c-foreign', channel: 'email', subject: null, body: 'x' }));
+    bad(await exec(agents.updatePipelineStage, { deal_id: 'd-foreign', stage: 'closed-lost' }));
+    bad(await exec(agents.updatePipelineStage, { deal_id: 'does-not-exist', stage: 'qualification' }));
+    bad(await exec(agents.createFollowupTask, { lead_id: 'c1', title: 'x', due_date: null, notes: null }, {}), 'no run context -> fail closed');
+    assert.equal(supa.table('deals').find((d) => d.id === 'd-foreign').stage, 'proposal');
+    for (const [tbl, c] of Object.entries(before)) assert.equal(n(tbl), c, `${tbl} untouched`);
+    // allowed: the authorised lead, its own deal, and the deal the caller named (already RLS-checked)
+    assert.equal((await exec(agents.updatePipelineStage, { deal_id: 'd1', stage: 'negotiation' })).success, true, 'deal of the authorised contact');
+    supa.insert('deals', { id: 'd-named', title: 'Named', stage: 'proposal', contact_id: null });
+    assert.equal((await exec(agents.updatePipelineStage, { deal_id: 'd-named', stage: 'negotiation' }, { leadId: 'c1', dealId: 'd-named' })).success, true, 'deal the caller named');
+  });
+  await t('sdr-run / sdr-agent / skills-api: access check failure never leaks the Supabase error string; wrong tenant == missing (404 generic)', async () => {
+    seed(supa); openai.reset();
+    supa.failNext('GET', '/rest/v1/contacts', 500, { code: 'XX000', message: 'SECRET relation internals' });
+    const r1 = await callV1(run.handler, { body: { action: 'run', agentId: 'sdr-cold-email', contactId: 'c1' } });
+    assert.equal(r1.statusCode, 500); assert.ok(!r1.body.includes('SECRET'), r1.body);
+    supa.failNext('GET', '/rest/v1/contacts', 500, { code: 'XX000', message: 'SECRET relation internals' });
+    const r2 = await callV2(sdr, { body: { agentId: 'sdr-cold-email', leadId: 'c1' } });
+    assert.equal(r2.status, 500); assert.ok(!(await r2.text()).includes('SECRET'));
+    supa.failNext('GET', '/rest/v1/contacts', 500, { code: 'XX000', message: 'SECRET relation internals' });
+    const r3 = await callV1(skills.handler, { body: { skillId: 'sdr-cold-email', contactId: 'c1' } });
+    assert.equal(r3.statusCode, 500); assert.ok(!r3.body.includes('SECRET'), r3.body);
+    // a contact of another workspace (invisible to the caller's RLS) answers exactly like a missing one
+    supa.insert('contacts', { id: 'c-foreign', name: 'Other', workspace_id: 'ws-2' });
+    const miss = await callV1(run.handler, { body: { action: 'run', agentId: 'sdr-cold-email', contactId: 'nope' }, token: 'manager-jwt' });
+    const foreign = await callV1(run.handler, { body: { action: 'run', agentId: 'sdr-cold-email', contactId: 'c-foreign' }, token: 'manager-jwt' });
+    assert.equal(foreign.statusCode, 404); assert.equal(foreign.body, miss.body);
+    assert.equal(openai.requests('/v1/responses').length, 0, 'no model call');
   });
   await t('tool update_pipeline_stage: closed-won needs approval, qualification does not; executes update', async () => {
     seed(supa);
@@ -391,5 +446,14 @@ export default async function ({ t, openai, supa, loadFunction }) {
     const sd = await callV1(skills.handler, { body: { skillId: 'sdr-cold-email', contactId: 'c1' } });
     assert.equal(sd.statusCode, 200, sd.body); assert.equal(sd.json.result.status, 'final');
     assert.equal((await callV1(skills.handler, { method: 'DELETE' })).statusCode, 405);
+  });
+  await t('skills-api: OPTIONS needs no token; SDR skill on a contact the caller cannot see -> 404 and the agent never runs; 401 POST makes no DB call', async () => {
+    seed(supa); openai.reset(); const n0 = supa.log.length;
+    assert.equal((await callV1(skills.handler, { method: 'OPTIONS', token: null })).statusCode, 204);
+    assert.equal((await callV1(skills.handler, { body: { skillId: 'sdr-cold-email', contactId: 'c1' }, token: 'bad' })).statusCode, 401);
+    assert.ok(!supa.log.slice(n0).some((l) => /\/rest\/v1\//.test(l.path ?? '')));
+    const r = await callV1(skills.handler, { body: { skillId: 'sdr-cold-email', contactId: 'no-such-contact' } });
+    assert.equal(r.statusCode, 404, r.body);
+    assert.equal(openai.requests('/v1/responses').length, 0);
   });
 }

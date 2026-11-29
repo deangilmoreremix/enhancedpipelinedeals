@@ -64,7 +64,7 @@ describe('create_task', () => {
     expect(r).toMatchObject({ success: true, output: { taskId: 't1' } });
     expect(calls[0]).toMatchObject({ table: 'tasks', op: 'insert' });
     expect(calls[0].payload).toMatchObject({
-      title: 'Call Big deal', status: 'open', deal_id: 'deal-1', due_date: '2026-01-03T00:00:00.000Z', created_by_agent: true
+      title: 'Call Big deal', status: 'todo', deal_id: 'deal-1', due_date: '2026-01-03T00:00:00.000Z', created_by_agent: true
     });
   });
 

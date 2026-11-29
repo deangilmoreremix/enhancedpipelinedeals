@@ -12,9 +12,9 @@
  *   {type:'final', agent, output} {type:'error', error}
  * With stream:false the same data is returned as one JSON object.
  */
-import { run, RunState, InputGuardrailTripwireTriggered, OutputGuardrailTripwireTriggered } from '@openai/agents';
+import { run, RunState, RunContext, InputGuardrailTripwireTriggered, OutputGuardrailTripwireTriggered } from '@openai/agents';
 import { authUser, rateLimited, CORS_HEADERS } from './_openai';
-import { buildAgents, sessionForLead, checkLeadAccess, signSdrState, verifySdrState } from './_sdrAgents';
+import { buildAgents, sessionForLead, checkLeadAccess, signSdrState, verifySdrState, sdrRunContext, NOT_PERMITTED } from './_sdrAgents';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', ...CORS_HEADERS };
 
@@ -49,7 +49,7 @@ export default async (req: Request): Promise<Response> => {
 
   // tools run with the service role: the caller must be able to see the lead under RLS first
   const denied = await checkLeadAccess(authHeader, leadId);
-  if (denied) return reply(denied.endsWith('not found') ? 404 : 500, { ok: false, error: denied });
+  if (denied) return reply(denied === NOT_PERMITTED ? 404 : 500, { ok: false, error: denied });
 
   // resume state must be the signed blob we issued to THIS user for THIS lead + agent (a forged state could self-approve sends)
   const binding = { userId: user.id, leadId, agentId };
@@ -67,7 +67,8 @@ export default async (req: Request): Promise<Response> => {
     let input: any;
     if (resumeState) {
       // Resume a run that paused for human approval
-      const state: any = await RunState.fromString(agent as any, resumeState);
+      // the serialized state carries its own context: replace it with the one bound to the lead we just authorised
+      const state: any = await RunState.fromStringWithContext(agent as any, resumeState, new RunContext(sdrRunContext(leadId)), { contextStrategy: 'replace' });
       const decisions: Array<{ callId: string; approve: boolean }> = body.resume.decisions || [];
       for (const item of state.getInterruptions()) {
         const d = decisions.find((x) => x.callId === (item.rawItem?.callId ?? item.rawItem?.id));
@@ -78,7 +79,7 @@ export default async (req: Request): Promise<Response> => {
       input = body.message || `Lead id: ${leadId}\nGoal: ${body.goal || 'Advance this lead toward a meeting.'}`;
     }
 
-    const stream: any = await run(agent as any, input, { stream: true, session, maxTurns: 12 } as any);
+    const stream: any = await run(agent as any, input, { stream: true, session, context: sdrRunContext(leadId), maxTurns: 12 } as any);
 
     for await (const ev of stream) {
       if (ev.type === 'raw_model_stream_event' && ev.data?.type === 'output_text_delta') {

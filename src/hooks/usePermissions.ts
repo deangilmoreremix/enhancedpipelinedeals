@@ -49,8 +49,8 @@ export function usePermissions(): UsePermissions {
   const ctx: PermissionContext = useMemo(() => ({
     demo,
     rlsMode: store.rlsMode,
-    user: authUserId ? { id: authUserId, role, workspaceId: store.workspaceId } : null,
-  }), [demo, store.rlsMode, authUserId, role, store.workspaceId]);
+    user: authUserId ? { id: authUserId, role, workspaceId: store.workspaceId, permissions: store.permissions } : null,
+  }), [demo, store.rlsMode, authUserId, role, store.workspaceId, store.permissions]);
 
   const can = useCallback<UsePermissions['can']>((a, k, r) => canCore(ctx, a, k, r), [ctx]);
   const allowed = useCallback<UsePermissions['allowed']>((a, k, r) => canCore(ctx, a, k, r).allowed, [ctx]);
@@ -60,6 +60,9 @@ export function usePermissions(): UsePermissions {
   return {
     can, allowed, canAll, role, rlsMode: store.rlsMode, workspaceId: store.workspaceId,
     workspaceName: store.workspaceName, userId: authUserId, isDemo: demo,
-    isAdmin: role === 'admin', isLoading: !demo && !!authUserId && store.isLoading, refresh,
+    isAdmin: role === 'admin',
+    // Loading while a load is in flight or has not run yet (no role AND never loaded). Once a load has resolved
+    // (loadedAt set) a still-null role means "no role row": that is loaded, and `role` falls back to 'member'.
+    isLoading: !demo && !!authUserId && (store.isLoading || (store.role === null && !store.loadedAt)), refresh,
   };
 }

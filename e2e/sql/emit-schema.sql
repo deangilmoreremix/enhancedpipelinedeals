@@ -25,6 +25,7 @@ with cols as (
                 cross join lateral unnest(case when 'public' = any(pp.roles) then array['anon','authenticated'] else pp.roles::text[] end) as rr
                 cross join lateral unnest(case pp.cmd when 'ALL' then array['SELECT','INSERT','UPDATE','DELETE'] else array[pp.cmd] end) as oo
                 where pp.schemaname = p.schemaname and pp.tablename = p.tablename
+                  and pp.permissive = 'PERMISSIVE' -- restrictive policies only narrow; they never make an op possible
               ) x group by r, op
             ) y group by r
          ) z) as by_role

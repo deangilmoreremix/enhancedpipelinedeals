@@ -789,7 +789,7 @@
                 "returns": "trigger",
                 "identity": "",
                 "volatility": "v",
-                "security_definer": false
+                "security_definer": true
             }
         ],
         "sync_profile_from_auth_user": [

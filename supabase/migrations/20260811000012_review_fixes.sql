@@ -340,9 +340,13 @@ create index if not exists idx_contacts_company_id on public.contacts (company_i
 --      updates such as revoking a legacy key that has no workspace).
 -- ---------------------------------------------------------------------------
 create or replace function public.api_keys_require_workspace() returns trigger
-language plpgsql set search_path = public, pg_temp as $fn$
+language plpgsql security definer set search_path = public, pg_temp as $fn$
 begin
-  if new.workspace_id is null then
+  if new.workspace_id is null and not (
+       public.rls_mode() = 'open'
+       and exists (select 1 from public.app_settings s
+                   where s.setting_key = 'rls_mode' and s.user_id is null and (s.setting_value #>> '{}') = 'open')
+     ) then
     raise exception 'api key requires a workspace_id' using errcode = '23514';
   end if;
   return new;
@@ -351,3 +355,26 @@ $fn$;
 drop trigger if exists api_keys_require_workspace on public.api_keys;
 create trigger api_keys_require_workspace before insert on public.api_keys
   for each row execute function public.api_keys_require_workspace();
+-- (single-tenant exception: a workspace-less key is accepted only in EXPLICIT open mode, i.e. an app_settings
+--  rls_mode row that is exactly 'open'; workspace mode or a missing row always requires a workspace_id)
+
+-- ---------------------------------------------------------------------------
+-- (11) clone_deal(p_include_related): also copy notes/tasks linked to the source only through note_targets /
+--      task_targets (secondary links). The copies already get target rows pointing at the NEW deal.
+-- ---------------------------------------------------------------------------
+do $clone$
+declare def text; patched text;
+begin
+  select pg_get_functiondef('public.clone_deal(uuid, boolean)'::regprocedure) into def;
+  if position('note_targets x' in def) = 0 then
+    patched := replace(def, 'select * from public.notes where deal_id = p_id and deleted_at is null loop',
+      'select n.* from public.notes n where n.deleted_at is null and (n.deal_id = p_id or exists (select 1 from public.note_targets x where x.note_id = n.id and x.target_type = ''deal'' and x.target_id = p_id)) loop');
+    patched := replace(patched, 'select * from public.tasks where deal_id = p_id loop',
+      'select k.* from public.tasks k where k.deal_id = p_id or exists (select 1 from public.task_targets x where x.task_id = k.id and x.target_type = ''deal'' and x.target_id = p_id) loop');
+    if position('note_targets x' in patched) = 0 or position('task_targets x' in patched) = 0 then
+      raise exception 'review_fixes: clone_deal loops not found';
+    end if;
+    execute patched;
+  end if;
+end
+$clone$;

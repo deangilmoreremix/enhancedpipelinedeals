@@ -104,8 +104,13 @@ select e2e.eq('open/auth: storage delete any path', e2e.dml($$delete from storag
 select e2e.eq('open/auth: sees every task (assignee ok too)', e2e.cnt($$select 1 from public.tasks where title like 'T-%'$$), 3::bigint);
 reset role;
 -- api_keys: new keys need a workspace (open + workspace), legacy rows stay usable
-select e2e.raises('api_keys: insert without workspace_id rejected', $$insert into public.api_keys(name, prefix, key_hash) values ('nows', 'p', 'h-nows')$$, '23514');
-select e2e.raises('api_keys: explicit null workspace_id rejected', $$insert into public.api_keys(name, prefix, key_hash, workspace_id) values ('nows', 'p', 'h-nows2', null)$$, '23514');
+select e2e.passes('api_keys: open mode + explicit open row allows a workspace-less key', $$insert into public.api_keys(name, prefix, key_hash) values ('nows', 'p', 'h-nows')$$);
+select e2e.passes('api_keys: explicit null allowed likewise', $$insert into public.api_keys(name, prefix, key_hash, workspace_id) values ('nows', 'p', 'h-nows2', null)$$);
+create temp table _rls_row as select * from public.app_settings where setting_key = 'rls_mode' and user_id is null;
+delete from public.app_settings where setting_key = 'rls_mode' and user_id is null;
+select e2e.eq('api_keys: missing row means implicit open', public.rls_mode(), 'open');
+select e2e.raises('api_keys: missing rls_mode row rejects a workspace-less key', $$insert into public.api_keys(name, prefix, key_hash) values ('nows', 'p', 'h-nows-missing')$$, '23514');
+insert into public.app_settings select * from _rls_row;
 select e2e.passes('api_keys: insert with workspace_id ok', format($$insert into public.api_keys(id, name, prefix, key_hash, workspace_id, created_by) values ('00000000-0000-0000-0000-000000130aa1', 'ws', 'p', 'h-ws', %L, %L)$$, :'ws1', :'m1'));
 alter table public.api_keys disable trigger api_keys_require_workspace;
 insert into public.api_keys(id, name, prefix, key_hash, created_by) values ('00000000-0000-0000-0000-000000130aa2', 'legacy', 'p', 'h-legacy', :'m1');
@@ -325,7 +330,25 @@ select e2e.eq('ws purge: shared task survives on the other deal', (select deal_i
 select e2e.eq('ws purge: task with no surviving target deleted', (select count(*) from public.tasks where id = '00000000-0000-0000-0000-000000130e52'), 0::bigint);
 
 -- (10) api_keys in workspace mode
-select e2e.raises('ws: api key without workspace still rejected', $$insert into public.api_keys(name, prefix, key_hash) values ('nows', 'p', 'h-nows3')$$, '23514');
+select e2e.raises('ws: api key without workspace rejected in workspace mode', $$insert into public.api_keys(name, prefix, key_hash) values ('nows', 'p', 'h-nows3')$$, '23514');
+
+-- (11) clone_deal(include_related) copies items linked only through targets (workspace mode, then open below)
+insert into public.notes(id, title, created_by) values ('00000000-0000-0000-0000-000000130b61', 'CL-secondary-note', :'m1');
+insert into public.note_targets(note_id, target_type, target_id) values ('00000000-0000-0000-0000-000000130b61', 'deal', '00000000-0000-0000-0000-000000130d0c');
+insert into public.notes(id, deal_id, title, created_by) values ('00000000-0000-0000-0000-000000130b62', '00000000-0000-0000-0000-000000130d0c', 'CL-legacy-note', :'m1');
+insert into public.note_targets(note_id, target_type, target_id) values ('00000000-0000-0000-0000-000000130b62', 'deal', '00000000-0000-0000-0000-000000130d0c');
+insert into public.tasks(id, title, user_id) values ('00000000-0000-0000-0000-000000130e61', 'CL-secondary-task', :'m1');
+insert into public.task_targets(task_id, target_type, target_id) values ('00000000-0000-0000-0000-000000130e61', 'deal', '00000000-0000-0000-0000-000000130d0c');
+select e2e.as_user('authenticated', :'m1') \g /dev/null
+select public.clone_deal('00000000-0000-0000-0000-000000130d0c', true) as clone1 \gset
+reset role;
+select e2e.eq('ws clone: secondary + legacy notes copied once each', (select count(*) from public.notes n where n.title in ('CL-secondary-note', 'CL-legacy-note') and n.id not in ('00000000-0000-0000-0000-000000130b61', '00000000-0000-0000-0000-000000130b62')), 2::bigint);
+select e2e.eq('ws clone: copied notes target the NEW deal', (select count(*) from public.note_targets nt join public.notes n on n.id = nt.note_id where nt.target_type = 'deal' and nt.target_id = :'clone1'::uuid and n.title like 'CL-%'), 2::bigint);
+select e2e.eq('ws clone: secondary task copied with a target on the new deal', (select count(*) from public.tasks k join public.task_targets tt on tt.task_id = k.id where k.title = 'CL-secondary-task' and tt.target_id = :'clone1'::uuid), 1::bigint);
+select e2e.eq('ws clone: originals keep their links', (select count(*) from public.note_targets where target_id = '00000000-0000-0000-0000-000000130d0c'), 2::bigint);
+select e2e.as_user('authenticated', :'bn') \g /dev/null
+select e2e.raises('ws2/member: cannot clone a ws1 deal (hidden by RLS -> not found)', $$select public.clone_deal('00000000-0000-0000-0000-000000130d0c', true)$$, 'P0002');
+reset role;
 
 -- back to open mode: assignee/target visibility is open anyway; the open policies are unchanged
 select e2e.as_user('service_role') \g /dev/null
@@ -333,6 +356,13 @@ select e2e.eq('rollback to open', public.set_rls_mode('open'), 'open');
 reset role;
 select e2e.as_user('authenticated', :'bn') \g /dev/null
 select e2e.eq('open again: any signed-in user reads notes', e2e.cnt($$select 1 from public.notes where id = '00000000-0000-0000-0000-000000130b11'$$), 1::bigint);
+reset role;
+select e2e.as_user('authenticated', :'m1') \g /dev/null
+select public.clone_deal('00000000-0000-0000-0000-000000130d0c', true) as clone2 \gset
+reset role;
+select e2e.eq('open clone: secondary note copied again (2 copies per title now)', (select count(*) from public.notes where title = 'CL-secondary-note'), 3::bigint);
+select e2e.eq('open clone: copy targets the new deal', (select count(*) from public.note_targets nt join public.notes n on n.id = nt.note_id where nt.target_id = :'clone2'::uuid and n.title = 'CL-secondary-note'), 1::bigint);
+select e2e.as_user('authenticated', :'bn') \g /dev/null
 select e2e.eq('open again: storage read open', e2e.cnt($$select 1 from storage.objects where bucket_id = 'contact-documents'$$) >= 2, true);
 reset role;
 

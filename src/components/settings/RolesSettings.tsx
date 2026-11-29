@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, X } from 'lucide-react';
 import { BTN, BTN_PRIMARY } from '../ui/buttonStyles';
-import { PERMISSION_ACTIONS, ROLE_NAMES, type PermissionAction } from '../../services/permissionService';
+import { PERMISSION_ACTIONS, normalizeRole, type PermissionAction } from '../../services/permissionService';
 import {
   ACTION_LABEL, assignRole, defaultPermissions, diffPermissions, isLockedRole, listMembers, listRoles, removeRole, saveRolePermissions,
   toggled, wouldRemoveLastAdmin, type MemberRow, type RoleRow,
@@ -9,12 +9,21 @@ import {
 import { pushToast } from '../../store/dealRecordStore';
 import { CARD, ErrorLine, ReadOnlyNotice, SectionHeader, TD, TH, errText } from './settingsUi';
 
-/** Effective permission list of a role: the stored list, or the built-in defaults for an unconfigured built-in role. */
+/**
+ * Effective permission list of a role: the stored list, or (when nothing is stored) the built-in defaults of the role name.
+ * Custom role names fall back to the member defaults, exactly like the database (role_has_permission / current_role_name).
+ */
 export function effectivePermissions(r: RoleRow): PermissionAction[] {
   if (r.permissions.length > 0) return r.permissions;
-  const n = r.name.trim().toLowerCase();
-  return (ROLE_NAMES as readonly string[]).includes(n) ? defaultPermissions(n as typeof ROLE_NAMES[number]) : [];
+  return defaultPermissions(normalizeRole(r.name.trim()));
 }
+
+/** Shown under the matrix: what saving a permission list actually does. */
+export const ENFORCEMENT_NOTE =
+  'In workspace mode the database enforces these permissions: creating, editing and deleting deals, contacts, companies, tasks and notes, managing stages and workflows, and merge / purge actions are refused for roles that lack them, on top of the existing owner and workspace rules. '
+  + 'In open mode (the default) the database does not check them: they only control what this app shows, and everyone signed in keeps the legacy access. '
+  + 'Permissions can narrow what a role is allowed by its name (a viewer cannot write, only managers and admins manage stages and workflows, members edit their own records) but never widen it. '
+  + 'The admin role is fixed. A role with no saved permissions uses the defaults for its name.';
 
 /** Roles list, permission matrix editor and member role assignment. Admin only; everyone else gets a read-only view. */
 export const RolesSettings: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
@@ -39,6 +48,8 @@ export const RolesSettings: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
   const roleName = (id: string) => roles.find(r => r.id === id)?.name ?? 'unknown';
 
   const saveAll = async () => {
+    const empty = changes.filter(c => (draft[c.role.id] ?? []).length === 0).map(c => c.role.name);
+    if (empty.length) { setError(`Keep at least one permission for ${empty.join(', ')}: an empty list means "use the built-in defaults", not "no access".`); return; }
     setSaving(true);
     const failures: string[] = [];
     for (const c of changes) {
@@ -95,7 +106,7 @@ export const RolesSettings: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
               <span className="text-sm text-gray-600 dark:text-gray-400" aria-live="polite">{changes.length === 0 ? 'No unsaved changes' : `${changes.reduce((n, c) => n + c.diff.length, 0)} unsaved change(s) in ${changes.length} role(s)`}</span>
             </div>
           )}
-          <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">The admin role is fixed. Record-level access in the database follows the role name; the saved permission list is what this workspace has configured for it.</p>
+          <p className="mt-2 text-xs text-gray-500 dark:text-gray-400" data-testid="roles-enforcement-note">{ENFORCEMENT_NOTE}</p>
 
           <h3 className="mb-2 mt-8 text-sm font-semibold text-gray-900 dark:text-white">Members</h3>
           <div className={`${CARD} overflow-x-auto !p-0`}>

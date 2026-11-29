@@ -3,7 +3,7 @@ import { Eye, EyeOff, Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { BTN, BTN_ICON, BTN_PRIMARY, BTN_DANGER } from '../ui/buttonStyles';
 import {
-  TEST_SEND_UNAVAILABLE, WEBHOOK_EVENTS, deleteWebhook, listWebhooks, maskSecret, samplePayload, saveWebhook, validateWebhook,
+  TEST_SEND_UNAVAILABLE, WEBHOOK_EVENTS, canSendTest, sendTestWebhook, type WebhookTestResult, deleteWebhook, listWebhooks, maskSecret, samplePayload, saveWebhook, validateWebhook,
   type OutboundWebhook, type OutboundWebhookInput,
 } from '../../services/webhookAdminService';
 import { pushToast } from '../../store/dealRecordStore';
@@ -23,6 +23,16 @@ export const WebhooksSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit = tr
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<OutboundWebhook | null>(null);
   const [preview, setPreview] = useState<OutboundWebhook | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<WebhookTestResult | null>(null);
+  const live = canSendTest();
+
+  const openTest = (h: OutboundWebhook) => { setPreview(h); setTestResult(null); };
+  const runTest = async () => {
+    if (!preview) return;
+    setTesting(true); setTestResult(null);
+    try { setTestResult(await sendTestWebhook(preview.id)); } finally { setTesting(false); }
+  };
 
   const load = useCallback(async () => {
     try { setHooks(await listWebhooks()); setError(null); } catch (e) { setError(errText(e, 'Could not load webhooks')); } finally { setLoading(false); }
@@ -78,7 +88,7 @@ export const WebhooksSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit = tr
                 <td className={`${TD} font-mono`}>{maskSecret(h.secret)}</td>
                 <td className={TD}><input type="checkbox" aria-label={`${h.name} active`} checked={h.is_active} disabled={!canEdit} onChange={() => void toggleActive(h)} /></td>
                 <td className={`${TD} whitespace-nowrap text-right`}>
-                  <button type="button" className={`${BTN_ICON} mr-1`} aria-label={`Test ${h.name}`} title="Test send" onClick={() => setPreview(h)}><Send className="h-4 w-4" /></button>
+                  <button type="button" className={`${BTN_ICON} mr-1`} aria-label={`Test ${h.name}`} title="Test send" onClick={() => openTest(h)}><Send className="h-4 w-4" /></button>
                   {canEdit && <>
                     <button type="button" className={`${BTN_ICON} mr-1`} aria-label={`Edit ${h.name}`} onClick={() => { setEditing({ id: h.id, value: { name: h.name, url: h.url, events: h.events, secret: h.secret, is_active: h.is_active } }); setFormError(null); setShowSecret(false); }}><Pencil className="h-4 w-4" /></button>
                     <button type="button" className={BTN_ICON} aria-label={`Delete ${h.name}`} onClick={() => setDeleting(h)}><Trash2 className="h-4 w-4" /></button>
@@ -117,10 +127,24 @@ export const WebhooksSettings: React.FC<{ canEdit?: boolean }> = ({ canEdit = tr
         <div className="flex justify-end gap-2"><button type="button" className={BTN} onClick={() => setDeleting(null)}>Cancel</button><button type="button" className={BTN_DANGER} disabled={busy} onClick={() => void remove()}>Delete</button></div>
       </Modal>
 
-      <Modal isOpen={!!preview} onClose={() => setPreview(null)} title="Test send">
-        {preview && <div className="space-y-3"><p role="status" className="text-sm text-gray-700 dark:text-gray-300">{TEST_SEND_UNAVAILABLE}</p>
+      <Modal isOpen={!!preview} onClose={() => { if (!testing) setPreview(null); }} title="Test send">
+        {preview && <div className="space-y-3">
+          {live
+            ? <p className="text-sm text-gray-700 dark:text-gray-300">Sends a signed <code>webhook.test</code> event from the server to <span className="font-mono text-xs">{preview.url}</span>. Redirects are not followed and private addresses are refused.</p>
+            : <p role="status" className="text-sm text-gray-700 dark:text-gray-300">{TEST_SEND_UNAVAILABLE}</p>}
+          {testing && <p role="status" className="text-sm text-gray-600 dark:text-gray-400">Sending...</p>}
+          {testResult && (testResult.ok
+            ? <div role="status" data-testid="webhook-test-result" className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-900/20 dark:text-green-300">
+                Delivered: HTTP {testResult.status} in {testResult.ms} ms
+                {testResult.response_snippet && <pre className={`${CODE} mt-2`}><code>{testResult.response_snippet}</code></pre>}</div>
+            : <div role="alert" data-testid="webhook-test-result" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+                Failed{testResult.status != null ? `: HTTP ${testResult.status}` : ''}{testResult.ms ? ` after ${testResult.ms} ms` : ''}. {testResult.error}
+                {testResult.response_snippet && <pre className={`${CODE} mt-2`}><code>{testResult.response_snippet}</code></pre>}</div>)}
           <pre className={CODE}><code>{JSON.stringify(samplePayload(preview), null, 2)}</code></pre>
-          <div className="flex justify-end"><button type="button" className={BTN} onClick={() => setPreview(null)}>Close</button></div></div>}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={BTN} disabled={testing} onClick={() => setPreview(null)}>Close</button>
+            {live && <button type="button" className={BTN_PRIMARY} disabled={testing} onClick={() => void runTest()}>{testing ? 'Sending...' : testResult ? 'Send again' : 'Send test'}</button>}
+          </div></div>}
       </Modal>
     </section>
   );

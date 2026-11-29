@@ -27,6 +27,7 @@ const TasksPage = React.lazy(() => import('./pages/TasksPage'));
 const SettingsPage = React.lazy(() => import('./pages/SettingsPage'));
 const DealRecordPage = React.lazy(() => import('./pages/DealRecordPage'));
 const CompanyPage = React.lazy(() => import('./pages/CompanyPage'));
+const CompaniesPage = React.lazy(() => import('./pages/CompaniesPage'));
 const ContactPage = React.lazy(() => import('./pages/ContactPage'));
 
 const CommandPalette = React.lazy(() => import('./components/CommandPalette'));
@@ -121,6 +122,7 @@ function AppContent() {
             <Route path="/settings/*" element={routeElement(<SettingsPage />)} />
             <Route path="/apps" element={routeElement(<AppsPage />)} />
             <Route path="/deals/:id" element={routeElement(<DealRecordPage />)} />
+            <Route path="/companies" element={routeElement(<CompaniesPage />)} />
             <Route path="/companies/:id" element={routeElement(<CompanyPage />)} />
             <Route path="/contacts/:id" element={routeElement(<ContactPage />)} />
             <Route path="*" element={routeElement(<NotFound />)} />

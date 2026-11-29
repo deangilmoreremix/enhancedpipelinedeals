@@ -42,7 +42,7 @@ describe('role admin logic', () => {
   it('unconfigured built-in roles show their defaults; configured ones show what is stored', () => {
     expect(effectivePermissions(role('1', 'viewer'))).toEqual(['view', 'export']);
     expect(effectivePermissions(role('2', 'viewer', ['view']))).toEqual(['view']);
-    expect(effectivePermissions(role('3', 'custom'))).toEqual([]);
+    expect(effectivePermissions(role('3', 'custom'))).toEqual(defaultPermissions('member')); // custom names behave like member, as in the database
   });
 
   it('locks the admin role and protects the last admin', () => {

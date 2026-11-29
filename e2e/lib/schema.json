@@ -69,6 +69,20 @@
                 "security_definer": true
             }
         ],
+        "_role_norm": [
+            {
+                "args": "p_name text",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "text",
+                "identity": "p_name text",
+                "volatility": "i",
+                "security_definer": false
+            }
+        ],
         "clone_deal": [
             {
                 "args": "p_id uuid, p_include_related boolean DEFAULT false",
@@ -177,6 +191,20 @@
                 "identity": "mode text",
                 "volatility": "v",
                 "security_definer": true
+            }
+        ],
+        "_role_permits": [
+            {
+                "args": "p_name text, p_permissions jsonb, p_action text",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "boolean",
+                "identity": "p_name text, p_permissions jsonb, p_action text",
+                "volatility": "i",
+                "security_definer": false
             }
         ],
         "can_edit_deal": [
@@ -475,6 +503,34 @@
                 "returns": "trigger",
                 "identity": "",
                 "volatility": "v",
+                "security_definer": false
+            }
+        ],
+        "role_has_permission": [
+            {
+                "args": "p_action text",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "boolean",
+                "identity": "p_action text",
+                "volatility": "s",
+                "security_definer": true
+            }
+        ],
+        "_role_default_allows": [
+            {
+                "args": "p_role text, p_action text",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "boolean",
+                "identity": "p_role text, p_action text",
+                "volatility": "i",
                 "security_definer": false
             }
         ],
@@ -1026,6 +1082,30 @@
                     "permissive": "PERMISSIVE"
                 },
                 {
+                    "cmd": "DELETE",
+                    "name": "perm_delete",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "INSERT",
+                    "name": "perm_insert",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "UPDATE",
+                    "name": "perm_update",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
                     "cmd": "UPDATE",
                     "name": "rls_anon_update",
                     "roles": [
@@ -1181,6 +1261,30 @@
                         "service_role"
                     ],
                     "permissive": "PERMISSIVE"
+                },
+                {
+                    "cmd": "DELETE",
+                    "name": "perm_delete",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "INSERT",
+                    "name": "perm_insert",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "UPDATE",
+                    "name": "perm_update",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
                 },
                 {
                     "cmd": "DELETE",
@@ -1481,6 +1585,30 @@
                         "service_role"
                     ],
                     "permissive": "PERMISSIVE"
+                },
+                {
+                    "cmd": "DELETE",
+                    "name": "perm_delete",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "INSERT",
+                    "name": "perm_insert",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "UPDATE",
+                    "name": "perm_update",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
                 },
                 {
                     "cmd": "DELETE",
@@ -2352,6 +2480,30 @@
                 },
                 {
                     "cmd": "DELETE",
+                    "name": "perm_delete",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "INSERT",
+                    "name": "perm_insert",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "UPDATE",
+                    "name": "perm_update",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "DELETE",
                     "name": "rls_delete",
                     "roles": [
                         "authenticated"
@@ -2762,6 +2914,30 @@
                         "service_role"
                     ],
                     "permissive": "PERMISSIVE"
+                },
+                {
+                    "cmd": "DELETE",
+                    "name": "perm_delete",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "INSERT",
+                    "name": "perm_insert",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "UPDATE",
+                    "name": "perm_update",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
                 },
                 {
                     "cmd": "DELETE",
@@ -8405,6 +8581,30 @@
                 },
                 {
                     "cmd": "DELETE",
+                    "name": "perm_delete",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "INSERT",
+                    "name": "perm_insert",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "UPDATE",
+                    "name": "perm_update",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "DELETE",
                     "name": "rls_delete",
                     "roles": [
                         "authenticated"
@@ -10384,6 +10584,30 @@
                         "service_role"
                     ],
                     "permissive": "PERMISSIVE"
+                },
+                {
+                    "cmd": "DELETE",
+                    "name": "perm_delete",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "INSERT",
+                    "name": "perm_insert",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
+                },
+                {
+                    "cmd": "UPDATE",
+                    "name": "perm_update",
+                    "roles": [
+                        "authenticated"
+                    ],
+                    "permissive": "RESTRICTIVE"
                 },
                 {
                     "cmd": "DELETE",

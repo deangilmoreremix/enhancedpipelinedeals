@@ -45,6 +45,8 @@ Ports: 54401 (OpenAI), 54402 (Supabase), 54403 (function router); override with 
 | 05-sdr | `_sdrAgents`, `sdr-run`, `sdr-agent` (guardrails, approval + resume, handoff), `skills-api` |
 | 06-workflows | `workflow-runner`, `workflow-run-now`, `_workflowSteps`, `scheduled-sla` |
 | 07-other | `run-agent`, autopilot trio, `selectPersona`, `memory-get`, `mood-preview` |
+| 10-platform | `api-keys`, `public-api`, `workflow-webhook`, ai-gateway `workspace_chat` |
+| 11-webhooks-test | `webhooks-test` + `_webhookDelivery`: signed delivery to a stub receiver (global fetch rerouted from a literal public IP), SSRF rejections (127.0.0.1, localhost, 10.x, 169.254.169.254, IPv6 forms, http, credentials), redirects not followed, timeout, body cap, role gate, 401, rate limit |
 | 08-client-contract | every endpoint literal in `src/` vs. functions / `config.path` / redirects that exist |
 | zz-schema-contract | tables/columns used by handlers vs. migrations (must run last) |
 

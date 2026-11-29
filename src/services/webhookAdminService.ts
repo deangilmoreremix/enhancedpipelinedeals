@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from './supabaseService';
 import { isDemoMode } from '../config/demoMode';
 import { assertRowsAffected } from '../utils/rlsError';
+import { authedFetch } from './aiClient';
 
 /** Outbound webhooks (table webhook_configurations). Demo mode keeps them in memory. */
 export interface OutboundWebhook {
@@ -70,5 +71,30 @@ export function samplePayload(w: Pick<OutboundWebhook, 'events'>): Record<string
   return { event: w.events[0] ?? 'deal.updated', occurred_at: new Date().toISOString(), data: { id: 'sample-deal-id', title: 'Sample deal', stage: 'qualified' }, test: true };
 }
 
-/** There is no server-side delivery endpoint to test against yet, so the UI shows the payload instead of faking a send. */
-export const TEST_SEND_UNAVAILABLE = 'Test send is not available yet: outbound delivery has no server endpoint. The sample payload below is what a delivery contains.';
+/** Shown in demo mode / without a backend: nothing is sent, the payload is only previewed. */
+export const TEST_SEND_UNAVAILABLE = 'Test send is not available in demo mode (there is no server to deliver from). The sample payload below is what a delivery contains.';
+
+export const WEBHOOK_TEST_URL = '/api/webhooks/test';
+export interface WebhookTestResult { ok: boolean; status: number | null; ms: number; response_snippet: string; error?: string }
+
+/** True when a real delivery can be attempted (connected Supabase, not demo). */
+export const canSendTest = (): boolean => remote();
+
+/** Asks the server to deliver a signed `webhook.test` event to the saved webhook (the browser never calls the target itself). */
+export async function sendTestWebhook(id: string): Promise<WebhookTestResult> {
+  let res: Response;
+  try {
+    res = await authedFetch(WEBHOOK_TEST_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  } catch (e) {
+    return { ok: false, status: null, ms: 0, response_snippet: '', error: `Could not reach the server: ${e instanceof Error ? e.message : 'network error'}` };
+  }
+  let j: any = null;
+  try { j = await res.json(); } catch { /* not json */ }
+  if (!j || typeof j !== 'object') return { ok: false, status: null, ms: 0, response_snippet: '', error: `Unexpected response (HTTP ${res.status})` };
+  const fallback = res.status === 401 ? 'Sign in again to send a test.' : res.status === 403 ? 'Only admins and managers can send a test.' : res.status === 429 ? 'Too many tests, wait a minute.' : `Test failed (HTTP ${res.status})`;
+  return {
+    ok: j.ok === true, status: typeof j.status === 'number' ? j.status : null, ms: typeof j.ms === 'number' ? j.ms : 0,
+    response_snippet: typeof j.response_snippet === 'string' ? j.response_snippet : '',
+    ...(j.ok === true ? {} : { error: typeof j.error === 'string' && j.error ? j.error : fallback }),
+  };
+}

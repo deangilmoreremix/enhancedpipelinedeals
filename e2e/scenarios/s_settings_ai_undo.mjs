@@ -109,6 +109,7 @@ export default [{
       await page.getByRole('button', { name: 'Save permissions' }).click(); await page.waitForTimeout(800);
       ctx.check(await page.getByText('No unsaved changes').count() === 1, 'saved');
       if (fake) ctx.check(!fake.table('roles').find(r => r.name === 'member').permissions.includes('delete'), 'roles.permissions updated through set_role_permissions');
+      ctx.check(/In workspace mode the database enforces these permissions/.test(await page.getByTestId('roles-enforcement-note').innerText()) && /open mode/.test(await page.getByTestId('roles-enforcement-note').innerText()), 'roles tab explains database enforcement in workspace mode and what open mode means');
       await shot('roles');
       const row = page.getByTestId('member-row').first();
       await row.getByLabel(/^Add role for/).selectOption({ label: 'viewer' }); await page.waitForTimeout(800);
@@ -192,7 +193,22 @@ export default [{
       ctx.check(await row.count() === 1 && !(await row.innerText()).includes('supersecretvalue'), 'webhook listed, secret masked');
       if (fake) ctx.check(fake.table('webhook_configurations').some(w => w.name === 'CI hook'), 'webhook persisted');
       await row.getByRole('button', { name: 'Test CI hook' }).click();
-      ctx.check(await page.getByRole('dialog', { name: 'Test send' }).getByText(/not available yet/).count() === 1, 'test send is honest about the missing delivery endpoint');
+      const dlg = page.getByRole('dialog', { name: 'Test send' });
+      const sent = [];
+      await page.route('**/api/webhooks/test', async (route) => {
+        sent.push(route.request().postDataJSON());
+        if (sent.length === 1) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, status: 200, ms: 37, response_snippet: '{"received":true}' }) });
+        return route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Blocked: URL resolves to a private address' }) });
+      });
+      ctx.check(await dlg.getByRole('button', { name: 'Send test' }).count() === 1, 'test send offers a real delivery when connected');
+      await dlg.getByRole('button', { name: 'Send test' }).click();
+      await dlg.getByTestId('webhook-test-result').waitFor({ timeout: 8000 });
+      const okText = await dlg.getByTestId('webhook-test-result').innerText();
+      ctx.check(/HTTP 200/.test(okText) && /37 ms/.test(okText) && /received/.test(okText), `test send shows status, latency and snippet (${okText.replace(/\s+/g, ' ').slice(0, 60)})`);
+      if (fake) ctx.check(sent.length === 1 && sent[0].id === fake.table('webhook_configurations').find(w => w.name === 'CI hook').id, 'server is asked to deliver the saved webhook id');
+      await dlg.getByRole('button', { name: 'Send again' }).click();
+      await page.waitForFunction(() => /private address/.test(document.querySelector('[data-testid="webhook-test-result"]')?.textContent || ''), null, { timeout: 8000 });
+      ctx.check(await page.getByRole('alert').filter({ hasText: /Failed/ }).count() === 1, 'a refused delivery shows the server error');
       await page.getByRole('dialog', { name: 'Test send' }).getByRole('button', { name: 'Close', exact: true }).last().click();
       await page.getByRole('button', { name: 'Delete CI hook' }).click();
       await page.getByRole('dialog', { name: 'Delete webhook?' }).getByRole('button', { name: 'Delete' }).click(); await page.waitForTimeout(600);

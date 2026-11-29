@@ -157,3 +157,18 @@ export function describeMatrix(): Array<{ role: RoleName; caps: Record<Permissio
     caps: Object.fromEntries(PERMISSION_ACTIONS.map(a => [a, roleCapability(role, a)])) as Record<PermissionAction, boolean | 'own'>,
   }));
 }
+
+/**
+ * What the database enforces (workspace rls_mode only) per action, via public.role_has_permission(action) in
+ * supabase/migrations/20260811000011_role_permissions.sql. Actions not listed are UI-only. Informational / for tests.
+ */
+export const DB_ENFORCED_ACTIONS: Partial<Record<PermissionAction, readonly string[]>> = {
+  create: ['deals', 'contacts', 'companies', 'tasks', 'notes'],
+  edit: ['deals', 'contacts', 'companies', 'tasks', 'notes', 'merge_deals', 'merge_companies'],
+  delete: ['deals', 'contacts', 'companies', 'tasks', 'notes', 'purge_deals'],
+  bulk: ['merge_deals', 'merge_companies'],
+  manage_stages: ['pipeline_stages'],
+  manage_workflows: ['deal_workflows', 'can_write_workflows()'],
+};
+
+export const isDbEnforced = (action: PermissionAction): boolean => action in DB_ENFORCED_ACTIONS;

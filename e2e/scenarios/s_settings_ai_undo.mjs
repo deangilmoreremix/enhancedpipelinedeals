@@ -200,15 +200,20 @@ export default [{
         if (sent.length === 1) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, status: 200, ms: 37, response_snippet: '{"received":true}' }) });
         return route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Blocked: URL resolves to a private address' }) });
       });
-      ctx.check(await dlg.getByRole('button', { name: 'Send test' }).count() === 1, 'test send offers a real delivery when connected');
-      await dlg.getByRole('button', { name: 'Send test' }).click();
-      await dlg.getByTestId('webhook-test-result').waitFor({ timeout: 8000 });
-      const okText = await dlg.getByTestId('webhook-test-result').innerText();
-      ctx.check(/HTTP 200/.test(okText) && /37 ms/.test(okText) && /received/.test(okText), `test send shows status, latency and snippet (${okText.replace(/\s+/g, ' ').slice(0, 60)})`);
-      if (fake) ctx.check(sent.length === 1 && sent[0].id === fake.table('webhook_configurations').find(w => w.name === 'CI hook').id, 'server is asked to deliver the saved webhook id');
-      await dlg.getByRole('button', { name: 'Send again' }).click();
-      await page.waitForFunction(() => /private address/.test(document.querySelector('[data-testid="webhook-test-result"]')?.textContent || ''), null, { timeout: 8000 });
-      ctx.check(await page.getByRole('alert').filter({ hasText: /Failed/ }).count() === 1, 'a refused delivery shows the server error');
+      if (!fake) {
+        ctx.check(await dlg.getByText(/not available in demo mode/).count() === 1 && await dlg.getByRole('button', { name: 'Send test' }).count() === 0, 'demo mode: test send stays honest (no server delivery offered)');
+        ctx.check(sent.length === 0, 'demo mode: no delivery request is made');
+      } else {
+        ctx.check(await dlg.getByRole('button', { name: 'Send test' }).count() === 1, 'test send offers a real delivery when connected');
+        await dlg.getByRole('button', { name: 'Send test' }).click();
+        await dlg.getByTestId('webhook-test-result').waitFor({ timeout: 8000 });
+        const okText = await dlg.getByTestId('webhook-test-result').innerText();
+        ctx.check(/HTTP 200/.test(okText) && /37 ms/.test(okText) && /received/.test(okText), `test send shows status, latency and snippet (${okText.replace(/\s+/g, ' ').slice(0, 60)})`);
+        ctx.check(sent.length === 1 && sent[0].id === fake.table('webhook_configurations').find(w => w.name === 'CI hook').id, 'server is asked to deliver the saved webhook id');
+        await dlg.getByRole('button', { name: 'Send again' }).click();
+        await page.waitForFunction(() => /private address/.test(document.querySelector('[data-testid="webhook-test-result"]')?.textContent || ''), null, { timeout: 8000 });
+        ctx.check(await page.getByRole('alert').filter({ hasText: /Failed/ }).count() === 1, 'a refused delivery shows the server error');
+      }
       await page.getByRole('dialog', { name: 'Test send' }).getByRole('button', { name: 'Close', exact: true }).last().click();
       await page.getByRole('button', { name: 'Delete CI hook' }).click();
       await page.getByRole('dialog', { name: 'Delete webhook?' }).getByRole('button', { name: 'Delete' }).click(); await page.waitForTimeout(600);

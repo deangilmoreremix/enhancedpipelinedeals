@@ -76,9 +76,13 @@ export function applyMove<T extends Positioned>(tasks: T[], move: TaskMove): T[]
       : re.has(t.id) ? { ...t, boardPosition: re.get(t.id) } : t);
 }
 
-/** True when a drop must be persisted as one atomic column write (status change or a renumbered column). */
-export const needsColumnWrite = (task: Pick<DealTask, 'status'>, move: TaskMove): boolean =>
-  move.renumber.length > 0 || task.status !== move.status;
+/**
+ * True only when positions collided and the column had to be renumbered (one atomic `reorder_tasks` write).
+ * A status change or reorder with room between neighbours touches just the dragged task, so it never needs to
+ * update (or be blocked by) someone else's task in the destination column.
+ */
+export const needsColumnWrite = (_task: Pick<DealTask, 'status'>, move: TaskMove): boolean =>
+  move.renumber.length > 0;
 
 /** Ids of the destination column in board order once `move` is applied (what `reorder_tasks` receives). */
 export function destinationOrder<T extends Positioned>(tasks: T[], move: TaskMove): string[] {

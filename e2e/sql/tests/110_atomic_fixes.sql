@@ -180,3 +180,29 @@ select e2e.eq('ws/admin: reorders any task', public.reorder_tasks('todo', array[
 reset role;
 update public.app_settings set setting_value = '"open"'::jsonb where setting_key = 'rls_mode' and user_id is null;
 rollback;
+
+-- merge_companies: a note/task linked to TWO merged companies must not collide on the survivor's primary key
+do $$
+declare ka uuid := gen_random_uuid(); la uuid := gen_random_uuid(); lb uuid := gen_random_uuid(); n uuid := gen_random_uuid(); tk uuid := gen_random_uuid(); res jsonb;
+begin
+  insert into public.companies(id, name) values (ka, 'ZZ Keep Co'), (la, 'ZZ Lose A'), (lb, 'ZZ Lose B');
+  if to_regclass('public.notes') is not null and to_regclass('public.note_targets') is not null then
+    insert into public.notes(id, title) values (n, 'dup link note') on conflict do nothing;
+    insert into public.note_targets(note_id, target_type, target_id) values (n, 'company', la), (n, 'company', lb);
+  end if;
+  if to_regclass('public.tasks') is not null and to_regclass('public.task_targets') is not null then
+    insert into public.tasks(id, title) values (tk, 'dup link task') on conflict do nothing;
+    insert into public.task_targets(task_id, target_type, target_id) values (tk, 'company', la), (tk, 'company', lb);
+  end if;
+  res := public.merge_companies(ka, array[la, lb]);
+  if (res->>'merged')::int <> 2 then raise exception 'merge did not merge 2 companies: %', res; end if;
+  if to_regclass('public.note_targets') is not null and (select count(*) from public.note_targets where note_id = n and target_type = 'company' and target_id = ka) <> 1 then
+    raise exception 'note link not deduplicated onto the survivor';
+  end if;
+  if to_regclass('public.task_targets') is not null and (select count(*) from public.task_targets where task_id = tk and target_type = 'company' and target_id = ka) <> 1 then
+    raise exception 'task link not deduplicated onto the survivor';
+  end if;
+  delete from public.note_targets where note_id = n; delete from public.task_targets where task_id = tk;
+  delete from public.notes where id = n; delete from public.tasks where id = tk;
+  delete from public.companies where id in (ka, la, lb);
+end $$;

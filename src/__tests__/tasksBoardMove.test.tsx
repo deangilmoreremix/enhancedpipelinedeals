@@ -44,15 +44,26 @@ async function load(tasks: any[]) {
 }
 
 describe('tasks board move (connected)', () => {
-  it('a cross-column drop is ONE reorder_tasks call, no per-task updates', async () => {
-    mockReorder.mockResolvedValue(2);
+  it('a cross-column drop with room updates only the dragged task (never the other tasks in the column)', async () => {
+    mockUpdate.mockResolvedValue({});
     const { result } = await load([t(U(1), 'todo', 1000), t(U(2), 'todo', 2000), t(U(3), 'done', 1000)]);
     await act(async () => { await result.current.move(U(1), 'done', 1); });
+    expect(mockReorder).not.toHaveBeenCalled();
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUpdate.mock.calls[0][1]).toBe(U(1));
+    expect(mockUpdate.mock.calls[0][2]).toMatchObject({ status: 'done' });
+    expect(byId(result.current.tasks, U(1))).toMatchObject({ status: 'done' });
+    expect(byId(result.current.tasks, U(3))).toMatchObject({ status: 'done', boardPosition: 1000 });
+  });
+
+  it('a cross-column drop into a collided column is ONE reorder_tasks call', async () => {
+    mockReorder.mockResolvedValue(3);
+    const { result } = await load([t(U(1), 'todo', 1000), t(U(2), 'done', 0), t(U(3), 'done', 0)]);
+    await act(async () => { await result.current.move(U(1), 'done', 1); });
     expect(mockReorder).toHaveBeenCalledTimes(1);
-    expect(mockReorder).toHaveBeenCalledWith('done', [U(3), U(1)]);
+    expect(mockReorder.mock.calls[0][0]).toBe('done');
+    expect(mockReorder.mock.calls[0][1]).toContain(U(1));
     expect(mockUpdate).not.toHaveBeenCalled();
-    expect(byId(result.current.tasks, U(1))).toMatchObject({ status: 'done', boardPosition: 2 });
-    expect(byId(result.current.tasks, U(3))).toMatchObject({ status: 'done', boardPosition: 1 });
   });
 
   it('a collided column is renumbered by one reorder_tasks call instead of N updates', async () => {
@@ -74,11 +85,11 @@ describe('tasks board move (connected)', () => {
   });
 
   it('rolls the optimistic move back and toasts when the atomic write fails', async () => {
-    mockReorder.mockRejectedValue({ code: '42501', message: 'only 1 of 2 tasks can be reordered' });
-    const { result } = await load([t(U(1), 'todo', 1000), t(U(3), 'done', 1000)]);
-    await act(async () => { await result.current.move(U(1), 'done', 0); });
+    mockReorder.mockRejectedValue({ code: '42501', message: 'only 1 of 3 tasks can be reordered' });
+    const { result } = await load([t(U(1), 'todo', 1000), t(U(3), 'done', 0), t(U(4), 'done', 0)]);
+    await act(async () => { await result.current.move(U(1), 'done', 1); });
     expect(byId(result.current.tasks, U(1))).toMatchObject({ status: 'todo', boardPosition: 1000 });
-    expect(byId(result.current.tasks, U(3))).toMatchObject({ status: 'done', boardPosition: 1000 });
+    expect(byId(result.current.tasks, U(3))).toMatchObject({ status: 'done', boardPosition: 0 });
     expect(mockToast).toHaveBeenCalledWith('error', expect.any(String));
   });
 });

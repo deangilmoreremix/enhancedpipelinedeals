@@ -156,15 +156,18 @@ begin
      and (not v_guard or public.ws_visible(c.workspace_id));
   get diagnostics n_contacts = row_count;
 
-  -- notes / tasks linked to the company through their targets (primary key includes the target: drop dupes first)
+  -- notes / tasks linked to the company through their targets (primary key includes the target: drop dupes first,
+  -- both against the survivor's existing links and between several merged companies linked to the same note/task)
   if to_regclass('public.note_targets') is not null then
     delete from public.note_targets t where t.target_type = 'company' and t.target_id = any(v_ids)
-      and exists (select 1 from public.note_targets x where x.note_id = t.note_id and x.target_type = 'company' and x.target_id = p_keep);
+      and (exists (select 1 from public.note_targets x where x.note_id = t.note_id and x.target_type = 'company' and x.target_id = p_keep)
+           or exists (select 1 from public.note_targets x where x.note_id = t.note_id and x.target_type = 'company' and x.target_id = any(v_ids) and x.target_id < t.target_id));
     update public.note_targets set target_id = p_keep where target_type = 'company' and target_id = any(v_ids);
   end if;
   if to_regclass('public.task_targets') is not null then
     delete from public.task_targets t where t.target_type = 'company' and t.target_id = any(v_ids)
-      and exists (select 1 from public.task_targets x where x.task_id = t.task_id and x.target_type = 'company' and x.target_id = p_keep);
+      and (exists (select 1 from public.task_targets x where x.task_id = t.task_id and x.target_type = 'company' and x.target_id = p_keep)
+           or exists (select 1 from public.task_targets x where x.task_id = t.task_id and x.target_type = 'company' and x.target_id = any(v_ids) and x.target_id < t.target_id));
     update public.task_targets set target_id = p_keep where target_type = 'company' and target_id = any(v_ids);
   end if;
 

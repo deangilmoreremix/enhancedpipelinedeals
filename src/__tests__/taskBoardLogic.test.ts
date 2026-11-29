@@ -105,11 +105,12 @@ describe('shared filters and list sort', () => {
 
 describe('atomic column writes', () => {
   const tasks = [t('a', 'todo', 1000), t('b', 'todo', 2000), t('c', 'todo', 3000), t('x', 'done', 1000)];
-  it('a plain reorder inside a column needs no column write; a status change does', () => {
+  it('neither a plain reorder nor a status change with room needs a column write (only the dragged task is touched)', () => {
     const same = computeMove(tasks, 'c', 'todo', 1)!;
     expect(needsColumnWrite(tasks[2], same)).toBe(false);
     const cross = computeMove(tasks, 'a', 'done', 1)!;
-    expect(needsColumnWrite(tasks[0], cross)).toBe(true);
+    expect(cross.renumber).toEqual([]);
+    expect(needsColumnWrite(tasks[0], cross)).toBe(false);
   });
   it('a collided column (renumber) needs a column write', () => {
     const zero = [t('a', 'todo', 0), t('b', 'todo', 0), t('c', 'todo', 0)];

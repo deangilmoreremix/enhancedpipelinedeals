@@ -59,3 +59,24 @@ language sql stable security definer set search_path = public, pg_temp as $fn$
 $fn$;
 revoke all on function public.workflow_in_scope(uuid) from public, anon;
 grant execute on function public.workflow_in_scope(uuid) to authenticated, service_role;
+
+-- set_role_permissions edited the single shared row of a workspace-less role (roles.workspace_id is null), which
+-- role_has_permission() enforces in EVERY workspace using that role: an admin of workspace A could change what
+-- workspace B's members may do. In workspace mode a shared role is read-only; edit a role owned by the workspace instead.
+create or replace function public.set_role_permissions(p_role_id uuid, p_permissions jsonb) returns void
+language plpgsql security definer set search_path = public, pg_temp as $fn$
+declare r public.roles;
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  select * into r from public.roles where id = p_role_id;
+  if not found then raise exception 'role not found' using errcode = 'P0002'; end if;
+  if r.workspace_id is not null and r.workspace_id is distinct from public.current_workspace_id() then raise exception 'role belongs to another workspace' using errcode = '42501'; end if;
+  if r.workspace_id is null and public.rls_mode() = 'workspace' then
+    raise exception 'shared roles are shared by every workspace and cannot be edited here; create a role for this workspace' using errcode = '42501';
+  end if;
+  if lower(r.name) = 'admin' then raise exception 'the admin role cannot be edited' using errcode = '42501'; end if;
+  update public.roles set permissions = coalesce(p_permissions, '[]'::jsonb), updated_at = now() where id = p_role_id;
+end
+$fn$;
+revoke all on function public.set_role_permissions(uuid, jsonb) from public, anon;
+grant execute on function public.set_role_permissions(uuid, jsonb) to authenticated, service_role;

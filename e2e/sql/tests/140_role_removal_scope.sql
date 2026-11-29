@@ -42,4 +42,11 @@ reset role;
 select e2e.as_user('authenticated', :'b1') \g /dev/null
 select e2e.passes('ws2 admin can publish it (owner currently in ws2)', format($$select public.publish_workflow_version(%L)$$, :'wf'));
 reset role;
+-- shared (workspace-less) roles cannot be edited from a workspace; the workspace's own roles still can
+insert into public.roles(id, name, workspace_id, is_system_role) values ('00000000-0000-0000-0000-000000140c02', 'zz-own-140', :'ws1', false);
+select e2e.as_user('authenticated', :'a1') \g /dev/null
+select e2e.raises('ws1 admin cannot edit a shared role in workspace mode', format($$select public.set_role_permissions(%L, '["view"]')$$, :'shared'), '42501');
+select e2e.passes('ws1 admin can edit a role owned by ws1', $$select public.set_role_permissions('00000000-0000-0000-0000-000000140c02', '["view"]')$$);
+reset role;
+select e2e.ok('shared role permissions untouched', (select permissions is distinct from '["view"]'::jsonb from public.roles where id = :'shared'));
 rollback;

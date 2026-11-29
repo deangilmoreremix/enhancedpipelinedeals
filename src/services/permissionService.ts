@@ -37,6 +37,8 @@ export interface PermissionUser {
   id: string | null;
   role: RoleName;
   workspaceId?: string | null;
+  /** Raw roles.permissions of the user's role (jsonb array / object). Only narrows the built-in rules; see roleCapability. */
+  permissions?: unknown;
 }
 
 export interface PermissionContext {
@@ -91,8 +93,35 @@ export function isOwnRecord(
   return ids.some(v => v != null && v === userId);
 }
 
-/** Role-only matrix lookup (ignores ownership). `'own'` means ownership required. */
-export function roleCapability(role: RoleName, action: PermissionAction): boolean | 'own' {
+/**
+ * Action names listed by a roles.permissions value, lower-cased with '-' read as '_' (mirrors _role_permits in
+ * supabase/migrations/20260811000011_role_permissions.sql: jsonb array of names, or object of {action: true}).
+ * Unknown / legacy names are kept (they simply never match a known action). Empty / null / other shapes -> [].
+ */
+export function parseStoredPermissions(raw: unknown): string[] {
+  const norm = (v: unknown) => String(v ?? '').toLowerCase().trim().replace(/-/g, '_');
+  if (Array.isArray(raw)) return raw.map(norm).filter(Boolean);
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw as Record<string, unknown>).filter(([, v]) => v === true).map(([k]) => norm(k)).filter(Boolean);
+  }
+  return [];
+}
+
+/**
+ * Role-only matrix lookup (ignores ownership). `'own'` means ownership required.
+ * `permissions` (roles.permissions) can only NARROW the built-in rules, like the database's restrictive policies:
+ * a non-empty list allows just the actions it names (and only if the built-in rules allow them); an empty / null list
+ * means the built-in defaults. The admin role is fixed and never narrowed.
+ */
+export function roleCapability(role: RoleName, action: PermissionAction, permissions?: unknown): boolean | 'own' {
+  const base = builtInCapability(role, action);
+  if (base === false || role === 'admin') return base;
+  const listed = parseStoredPermissions(permissions);
+  if (listed.length === 0) return base;
+  return listed.includes(action) ? base : false;
+}
+
+function builtInCapability(role: RoleName, action: PermissionAction): boolean | 'own' {
   switch (role) {
     case 'admin':
       return true;
@@ -125,7 +154,7 @@ export function can(
   if (ctx.rlsMode === 'open') return ALLOW('RLS mode is open');
 
   const { user } = ctx;
-  const cap = roleCapability(user.role, action);
+  const cap = roleCapability(user.role, action, user.permissions);
   if (cap === true) return ALLOW(`${user.role} role`);
   if (cap === false) return DENY(`Your ${user.role} role can't ${action.replace(/_/g, ' ')} ${kind}s`);
 

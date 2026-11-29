@@ -21,6 +21,20 @@ export const USERS = {
   'manager-jwt': { id: 'user-m', role: 'manager', workspace_id: 'ws-1' },
   'admin-jwt': { id: 'user-a', role: 'admin', workspace_id: 'ws-1' },
   'admin2-jwt': { id: 'user-a2', role: 'admin', workspace_id: 'ws-2' },
+  // admin / manager who belong to no workspace (current_workspace_id() answers null)
+  'nows-admin-jwt': { id: 'user-nw', role: 'admin' },
+  'nows-manager-jwt': { id: 'user-nm', role: 'manager' },
+};
+
+/** CHECK constraints the real schema enforces on writes (migration 20260811000008: tasks.status). Violations answer 23514 like Postgres. */
+export const CHECKS = {
+  tasks: { status: ['todo', 'in_progress', 'done'] },
+};
+const checkViolation = (table, row) => {
+  for (const [col, allowed] of Object.entries(CHECKS[table] ?? {})) {
+    if (row[col] !== undefined && row[col] !== null && !allowed.includes(row[col])) return `new row for relation "${table}" violates check constraint "${table}_${col}_check" (${col}=${row[col]})`;
+  }
+  return null;
 };
 export const SERVICE_KEY = 'service-role-key';
 export const ANON_KEY = 'anon-key';
@@ -312,6 +326,9 @@ export function createStubSupabase({ port = 54402 } = {}) {
 
         if (req.method === 'GET' || req.method === 'HEAD') {
           let out = applyFilters(rows, u.searchParams);
+          // minimal RLS simulation for signed-in test users that belong to a workspace: rows of ANOTHER workspace are invisible
+          const viewer = USERS[(req.headers.authorization || '').replace(/^Bearer\s+/i, '')];
+          if (viewer?.workspace_id) out = out.filter((r) => r.workspace_id === undefined || r.workspace_id === null || r.workspace_id === viewer.workspace_id);
           out = order(out, u.searchParams.get('order'));
           const rangeHeader = req.headers.range;
           let offset = Number(u.searchParams.get('offset') || 0);
@@ -330,6 +347,8 @@ export function createStubSupabase({ port = 54402 } = {}) {
           const conflictCols = (u.searchParams.get('on_conflict') || 'id').split(',');
           const result = [];
           for (const item of items) {
+            const bad = checkViolation(name, item);
+            if (bad) return pgErr(res, 400, '23514', bad);
             const existing = upsert || item.id ? rows.find((r) => conflictCols.every((c) => item[c] !== undefined && String(r[c]) === String(item[c]))) : undefined;
             if (existing && upsert) {
               if (upsert[1] === 'merge') Object.assign(existing, item);
@@ -349,6 +368,8 @@ export function createStubSupabase({ port = 54402 } = {}) {
 
         if (req.method === 'PATCH') {
           const match = applyFilters(rows, u.searchParams);
+          const badPatch = checkViolation(name, body ?? {});
+          if (badPatch) return pgErr(res, 400, '23514', badPatch);
           for (const r of match) Object.assign(r, body);
           if (wantRep || single) return answer(project(match, u.searchParams.get('select')));
           res.writeHead(204); return res.end();

@@ -44,7 +44,7 @@ const TasksPage: React.FC = () => {
             <TaskBoard
               tasks={visible} users={data.users} deals={data.dealsMap}
               canCreate={data.canCreate} canEdit={data.canEdit} canDelete={data.canDelete}
-              onMove={(id, status, index) => { void data.move(id, status, index); }}
+              onMove={(id, status, index, visibleIds) => { void data.move(id, status, index, visibleIds); }}
               onAdd={(title, status) => data.add({ title, status, assigneeId: filters.mine ? data.myId : null })}
               onDelete={t => { void data.remove(t); }}
               onOpenDeal={openDeal}

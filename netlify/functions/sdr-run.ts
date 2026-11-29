@@ -6,7 +6,7 @@
  */
 import type { Handler } from '@netlify/functions';
 import { authUser, rateLimited, json, CORS_HEADERS } from './_openai';
-import { SPECIALISTS, runSpecialistOnce, checkLeadAccess } from './_sdrAgents';
+import { SPECIALISTS, runSpecialistOnce, checkLeadAccess, NOT_PERMITTED } from './_sdrAgents';
 import { InputGuardrailTripwireTriggered, OutputGuardrailTripwireTriggered } from '@openai/agents';
 
 const explain = (e: any) =>
@@ -35,7 +35,7 @@ export const handler: Handler = async (event) => {
     if (!contactId) return json(400, { error: 'contactId is required' });
     // tools run with the service role: the caller must be able to see the lead / deal under RLS first
     const denied = await checkLeadAccess(authHeader, contactId, typeof body.dealId === 'string' && body.dealId ? body.dealId : null);
-    if (denied) return json(denied.endsWith('not found') ? 404 : 500, { error: denied });
+    if (denied) return json(denied === NOT_PERMITTED ? 404 : 500, { error: denied });
 
     if (action === 'run') {
       const agentId = body.agentId as string | undefined;

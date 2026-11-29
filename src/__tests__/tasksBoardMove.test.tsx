@@ -92,4 +92,15 @@ describe('tasks board move (connected)', () => {
     expect(byId(result.current.tasks, U(3))).toMatchObject({ status: 'done', boardPosition: 0 });
     expect(mockToast).toHaveBeenCalledWith('error', expect.any(String));
   });
+
+  it('a drag in a filtered column ignores hidden tasks: full order [hidden, A, B], visible [A, B], A below B', async () => {
+    mockUpdate.mockResolvedValue({});
+    const { result } = await load([t(U(1), 'todo', 1000), t(U(2), 'todo', 2000), t(U(3), 'todo', 3000)]);
+    await act(async () => { await result.current.move(U(2), 'todo', 1, [U(2), U(3)]); });
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    const sent = mockUpdate.mock.calls[0][2] as { boardPosition: number };
+    expect(sent.boardPosition).toBeGreaterThan(3000);
+    const order = [...result.current.tasks].sort((a, b) => (a.boardPosition ?? 0) - (b.boardPosition ?? 0)).map(x => x.id);
+    expect(order).toEqual([U(1), U(3), U(2)]);
+  });
 });

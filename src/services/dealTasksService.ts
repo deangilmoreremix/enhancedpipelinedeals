@@ -20,6 +20,8 @@ export interface DealTask {
   notes: string | null;
   status: DealTaskStatus;
   assigneeId: string | null;
+  /** Creator (tasks.user_id); null for legacy / local tasks. */
+  userId?: string | null;
   /** Order inside its status column on the Tasks board (tasks.board_position); lower first. */
   boardPosition?: number;
   createdAt: string;
@@ -51,6 +53,7 @@ const fromRow = (r: Record<string, any>, targets: RecordTarget[] = []): DealTask
   notes: r.notes ?? null,
   status: normalizeStatus(r),
   assigneeId: r.assignee_id ?? null,
+  userId: r.user_id ?? null,
   boardPosition: Number.isFinite(Number(r.board_position)) ? Number(r.board_position) : 0,
   createdAt: r.created_at ?? new Date().toISOString(),
   updatedAt: r.updated_at ?? r.created_at ?? new Date().toISOString(),
@@ -226,9 +229,18 @@ export async function updateTask(dealId: string, id: string, updates: TaskUpdate
   const { data, error } = await supabase.from('tasks').update(patch).eq('id', id).select();
   if (error) throw error;
   assertRowsAffected(data); // RLS filters silently (0 rows)
-  const targets = updates.targets
-    ? await replaceTargets('task', id, updates.targets)
-    : (await fetchTargets('task', [id]).catch(() => ({} as Record<string, RecordTarget[]>)))[id] ?? [];
+  let targets: RecordTarget[];
+  if (updates.targets) {
+    const wanted = uniqueTargets(updates.targets);
+    try {
+      targets = await replaceTargets('task', id, wanted);
+    } catch (e) {
+      if (!isMissingRelation(e)) throw e; // task_targets not deployed yet: legacy columns (already patched) link it
+      targets = wanted;
+    }
+  } else {
+    targets = (await fetchTargets('task', [id]).catch(() => ({} as Record<string, RecordTarget[]>)))[id] ?? [];
+  }
   return fromRow(data[0], targets);
 }
 

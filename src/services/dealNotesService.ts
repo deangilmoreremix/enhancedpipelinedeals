@@ -98,14 +98,15 @@ export async function listNotes(
   });
 }
 
-async function saveMentions(note: DealNote, body: unknown): Promise<void> {
+/** `remote` = the note was saved through the connected (Supabase) path, independent of any primary deal link. */
+async function saveMentions(note: DealNote, body: unknown, remote: boolean): Promise<void> {
   try {
     await syncNoteMentions({
       noteId: note.id,
       dealId: note.dealId,
       body,
       excerpt: note.bodyText,
-      remote: !!note.dealId && canUseRemote(note.dealId),
+      remote,
     });
   } catch (e) {
     // The note itself is saved; tell the user the mention step failed instead of failing silently.
@@ -123,7 +124,7 @@ export async function createNote(dealId: string, input: NoteInput): Promise<Deal
       createdAt: now, updatedAt: now, targets,
     };
     localNotes = [note, ...localNotes];
-    await saveMentions(note, input.body);
+    await saveMentions(note, input.body, false);
     return note;
   }
   const cols = primaryColumns(targets);
@@ -147,7 +148,7 @@ export async function createNote(dealId: string, input: NoteInput): Promise<Deal
     if (!isMissingRelation(e)) throw e; // note_targets not deployed yet: legacy columns still link it
   }
   const note = fromRow(data, stored);
-  await saveMentions(note, input.body);
+  await saveMentions(note, input.body, true);
   return note;
 }
 
@@ -167,7 +168,7 @@ export async function updateNote(dealId: string, id: string, input: NoteUpdate):
       updatedAt: now,
     };
     localNotes = localNotes.map(n => (n.id === id ? updated : n));
-    if (input.body !== undefined) await saveMentions(updated, input.body);
+    if (input.body !== undefined) await saveMentions(updated, input.body, false);
     return updated;
   }
   const patch: Record<string, unknown> = { updated_at: now };
@@ -180,12 +181,18 @@ export async function updateNote(dealId: string, id: string, input: NoteUpdate):
   assertRowsAffected(data); // RLS filters silently (0 rows)
   let targets: RecordTarget[] = [];
   if (input.targets) {
-    targets = await replaceTargets('note', id, input.targets);
+    const wanted = uniqueTargets(input.targets);
+    try {
+      targets = await replaceTargets('note', id, wanted);
+    } catch (e) {
+      if (!isMissingRelation(e)) throw e; // note_targets not deployed yet: legacy columns (already patched) link it
+      targets = wanted;
+    }
   } else {
     targets = (await fetchTargets('note', [id]).catch(() => ({} as Record<string, RecordTarget[]>)))[id] ?? [];
   }
   const note = fromRow(data[0], targets);
-  if (input.body !== undefined) await saveMentions(note, input.body);
+  if (input.body !== undefined) await saveMentions(note, input.body, true);
   return note;
 }
 

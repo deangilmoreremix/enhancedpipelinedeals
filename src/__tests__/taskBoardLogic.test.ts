@@ -4,7 +4,7 @@ jest.mock('../config/demoMode', () => ({ isDemoMode: () => true }));
 import type { DealTask } from '../services/dealTasksService';
 import { filterTasks, DEFAULT_TASK_FILTERS } from '../services/dealTasksService';
 import {
-  POSITION_STEP, applyMove, columnTasks, computeMove, dayKey, destinationOrder, groupByStatus, monthGrid, needsColumnWrite, nextPosition, rescheduledDue, taskDayKey,
+  POSITION_STEP, applyMove, columnTasks, computeMove, dayKey, destinationOrder, groupByStatus, monthGrid, needsColumnWrite, nextPosition, rescheduledDue, taskDayKey, translateDropIndex,
 } from '../components/tasks/taskBoardLogic';
 import { sortTaskRows } from '../components/tasks/TaskList';
 
@@ -123,5 +123,23 @@ describe('atomic column writes', () => {
     const m = computeMove(tasks, 'a', 'done', 1)!;
     expect(destinationOrder(tasks, m)).toEqual(['x', 'a']);
     expect(destinationOrder(tasks, computeMove(tasks, 'b', 'in_progress', 0)!)).toEqual(['b']);
+  });
+});
+
+describe('drop index with filtered columns', () => {
+  // full order: hidden, A, B (the board shows only A, B)
+  const tasks = [t('h', 'todo', 1000), t('a', 'todo', 2000), t('b', 'todo', 3000)];
+  it('translates the visible index to the full column', () => {
+    expect(translateDropIndex(tasks, 'a', 'todo', ['a', 'b'], 1)).toBe(2); // A below B -> after B
+    expect(translateDropIndex(tasks, 'b', 'todo', ['a', 'b'], 0)).toBe(1); // B above A -> before A (after hidden)
+    expect(translateDropIndex(tasks, 'a', 'todo', [], 0)).toBe(2); // nothing visible: end of the column
+    expect(translateDropIndex(tasks, 'a', 'done', ['x'], 0)).toBe(0);
+  });
+  it('drag A below B persists A after B (a naive index would put it before B)', () => {
+    const naive = computeMove(tasks, 'a', 'todo', 1)!; // index against ALL tasks: [h, b] -> between h and b
+    expect(naive.boardPosition).toBeLessThan(3000);
+    const m = computeMove(tasks, 'a', 'todo', translateDropIndex(tasks, 'a', 'todo', ['a', 'b'], 1))!;
+    expect(m.boardPosition).toBeGreaterThan(3000);
+    expect(ids(columnTasks(applyMove(tasks, m), 'todo'))).toEqual(['h', 'b', 'a']);
   });
 });

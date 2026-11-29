@@ -54,10 +54,10 @@ select e2e.ok('rollup: empty company zeros + null activity', (select open_deal_c
 select e2e.ok('rollup: null arg returns all live companies', (select count(*) = 4 from public.company_rollups()));
 
 -- ---- (4) api_keys -------------------------------------------------------------------------------------
-insert into public.api_keys(id, name, prefix, key_hash, created_by) values
- ('00000000-0000-0000-0000-00000000a001','K1','epk_1','hash1',:'m1'),('00000000-0000-0000-0000-00000000a002','K2','epk_2','hash2',:'m2');
+insert into public.api_keys(id, name, prefix, key_hash, created_by, workspace_id) values
+ ('00000000-0000-0000-0000-00000000a001','K1','epk_1','hash1',:'m1',public.default_workspace_id()),('00000000-0000-0000-0000-00000000a002','K2','epk_2','hash2',:'m2',public.default_workspace_id());
 select e2e.eq('api_keys default scopes', (select scopes from public.api_keys where id='00000000-0000-0000-0000-00000000a001'), array['read']);
-select e2e.raises('api_keys key_hash unique', $$insert into public.api_keys(name,prefix,key_hash) values ('d','p','hash1')$$, '23505');
+select e2e.raises('api_keys key_hash unique', $$insert into public.api_keys(name,prefix,key_hash,workspace_id) values ('d','p','hash1',public.default_workspace_id())$$, '23505');
 select e2e.as_user('authenticated', :'m1') \g /dev/null
 select e2e.eq('api_keys: sees own only (columns)', e2e.cnt($$select id,name,prefix,scopes,revoked_at from public.api_keys$$), 1::bigint);
 select e2e.eq('api_keys_public: own only', e2e.cnt($$select * from public.api_keys_public$$), 1::bigint);

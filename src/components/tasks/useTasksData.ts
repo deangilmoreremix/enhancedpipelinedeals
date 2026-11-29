@@ -10,7 +10,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { toastFailure } from '../../utils/permissionToast';
 import { pushToast } from '../../store/dealRecordStore';
 import type { DirectoryUser } from '../../types';
-import { TaskMove, applyMove, computeMove, destinationOrder, needsColumnWrite, nextPosition } from './taskBoardLogic';
+import { TaskMove, applyMove, computeMove, destinationOrder, needsColumnWrite, nextPosition, translateDropIndex } from './taskBoardLogic';
 
 /** Stand-in for the signed-in user when there is no session (demo mode). */
 export const DEMO_ME: DirectoryUser = { id: 'local-user-you', name: 'You' };
@@ -63,13 +63,15 @@ export function useTasksData() {
   useEffect(() => { if (remote || dealCount > 0) void load(); }, [load, remote, dealCount]);
 
   const canCreate = perms.allowed('create', 'task');
+  // Own = assigned to me, or created by me (tasks.user_id: a standalone task has no deal to inherit ownership from).
+  const taskRecord = (t: DealTask) => ({ assignedToId: t.assigneeId, createdBy: t.userId ?? null });
   const canEdit = useCallback((t: DealTask) => {
     const deal = t.dealId ? useDealStore.getState().deals[t.dealId] : undefined;
-    return perms.allowed('edit', 'task', { assignedToId: t.assigneeId }) || (!!deal && perms.allowed('edit', 'task', deal));
+    return perms.allowed('edit', 'task', taskRecord(t)) || (!!deal && perms.allowed('edit', 'task', deal));
   }, [perms]);
   const canDelete = useCallback((t: DealTask) => {
     const deal = t.dealId ? useDealStore.getState().deals[t.dealId] : undefined;
-    return perms.allowed('delete', 'task', { assignedToId: t.assigneeId }) || (!!deal && perms.allowed('delete', 'task', deal));
+    return perms.allowed('delete', 'task', taskRecord(t)) || (!!deal && perms.allowed('delete', 'task', deal));
   }, [perms]);
 
   /** Optimistic edit; rolls back and toasts when the write fails (RLS zero-row updates throw in the service). */
@@ -88,9 +90,11 @@ export function useTasksData() {
   }, [set]);
 
   /** Drag result: a plain reorder is one row update; a status change or renumber is one `reorder_tasks` call. Rolls back on failure. */
-  const move = useCallback(async (taskId: string, status: DealTaskStatus, index: number) => {
+  const move = useCallback(async (taskId: string, status: DealTaskStatus, index: number, visibleIds?: string[]) => {
     const current = tasksRef.current;
-    const mv: TaskMove | null = computeMove(current, taskId, status, index);
+    // With filters the drop index counts visible cards only: map it onto the full column first.
+    const fullIndex = visibleIds ? translateDropIndex(current, taskId, status, visibleIds, index) : index;
+    const mv: TaskMove | null = computeMove(current, taskId, status, fullIndex);
     const task = current.find(t => t.id === taskId);
     if (!mv || !task || !mv.changed) return;
     set(applyMove(current, mv));

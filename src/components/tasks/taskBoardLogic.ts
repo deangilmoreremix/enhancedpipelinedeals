@@ -69,6 +69,25 @@ export function computeMove<T extends Positioned>(tasks: T[], taskId: string, de
   return { id: taskId, status: destStatus, boardPosition: pos, renumber: [], changed: !sameSpot };
 }
 
+/**
+ * The board renders a FILTERED column, so the drop index @hello-pangea/dnd reports counts only visible cards.
+ * Translate it to an index in the full (unfiltered) destination column: place the task right before the visible
+ * card that follows the drop point, else right after the one that precedes it (so hidden tasks never shift it),
+ * else at the end when no visible neighbour exists. `visibleIds` is the rendered column (the dragged card may be in it).
+ */
+export function translateDropIndex<T extends Positioned>(
+  tasks: T[], taskId: string, destStatus: DealTaskStatus, visibleIds: string[], destIndex: number,
+): number {
+  const full = columnTasks(tasks, destStatus).filter(t => t.id !== taskId).map(t => t.id);
+  const vis = visibleIds.filter(id => id !== taskId && full.includes(id));
+  const i = Math.max(0, Math.min(destIndex, vis.length));
+  const next = vis[i];
+  const prev = vis[i - 1];
+  if (next !== undefined) return full.indexOf(next);
+  if (prev !== undefined) return full.indexOf(prev) + 1;
+  return full.length;
+}
+
 export function applyMove<T extends Positioned>(tasks: T[], move: TaskMove): T[] {
   const re = new Map(move.renumber.map(r => [r.id, r.boardPosition]));
   return tasks.map(t =>

@@ -13,6 +13,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   EVENT_TO_TRIGGER, findMatchingTrigger, type MatchTrigger, type MatchWorkflow
 } from '../../src/services/workflowTriggerMatch';
+import { dealInWorkflowWorkspace, dealTemplateFields } from './_tenancy';
 import { runWorkflowGraph, type DbLike, type GraphResult, type ServerStep, type StepContext, type StepDeps } from './_workflowSteps';
 
 export interface WorkflowEventRow {
@@ -301,13 +302,14 @@ export async function runWorkflowManually(
   const workflow = wf as WorkflowRow & { is_active?: boolean };
   if (workflow.is_active === false) return { ok: false, error: 'Workflow is not active' };
   const { data: deal } = await db.from('deals').select('*').eq('id', input.dealId).is('deleted_at', null).maybeSingle();
-  if (!deal) return { ok: false, error: 'Deal not found' };
+  // the service role bypasses RLS: the deal must live in the workflow's own workspace; wrong tenant answers like a missing deal
+  if (!deal || !(await dealInWorkflowWorkspace(db, workflow as any, deal as any))) return { ok: false, error: 'Deal not found' };
 
   const id = `manual:${input.workflowId}:${input.dealId}:${Date.now()}`;
   const ctx: StepContext = {
     recordId: input.dealId,
     recordType: 'deal',
-    inputData: { ...(deal as Record<string, unknown>), record: deal, eventType: 'manual' },
+    inputData: { ...dealTemplateFields(deal as Record<string, unknown>), record: deal, eventType: 'manual' },
     variables: {},
     workflowId: workflow.id
   };
@@ -336,14 +338,14 @@ export async function runWorkflowFromWebhook(
   let deal: Record<string, unknown> | null = null;
   if (input.dealId) {
     const { data } = await db.from('deals').select('*').eq('id', input.dealId).is('deleted_at', null).maybeSingle();
-    if (!data) return { ok: false, error: 'Deal not found' };
+    if (!data || !(await dealInWorkflowWorkspace(db, workflow as any, data as any))) return { ok: false, error: 'Deal not found' };
     deal = data as Record<string, unknown>;
   }
   const id = `webhook:${workflow.id}:${Date.now()}`;
   const ctx: StepContext = {
     recordId: input.dealId ?? undefined,
     recordType: deal ? 'deal' : undefined,
-    inputData: { ...input.payload, ...(deal ?? {}), record: deal, payload: input.payload, eventType: 'webhook' },
+    inputData: { ...input.payload, ...dealTemplateFields(deal), record: deal, payload: input.payload, eventType: 'webhook' },
     variables: {},
     workflowId: workflow.id
   };

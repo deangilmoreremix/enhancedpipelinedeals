@@ -11,6 +11,7 @@
  *   DELETE /api/v1/<res>/:id          soft delete (deleted_at) for deals / companies; contacts have no deleted_at -> 405
  * CORS is off unless PUBLIC_API_CORS_ORIGINS is set (comma separated origins, or `*`).
  */
+import { isExplicitOpenMode } from './_tenancy';
 import { jsonResponse, rateAllowed, serviceDb, sha256Hex, type ServiceDb } from './_platform';
 
 type Obj = Record<string, any>;
@@ -147,8 +148,8 @@ async function authenticate(db: ServiceDb, header: string | null): Promise<KeyRo
   return key;
 }
 
-function dbError(e: { code?: string; message?: string }, cors: Record<string, string> = {}): Response | null {
-  if (e.code === 'PGRST116' || e.code === '22P02') return null; // not found / malformed id handled by callers
+function dbError(e: { code?: string; message?: string }, cors: Record<string, string> = {}): Response {
+  if (e.code === 'PGRST116' || e.code === '22P02') return jsonResponse(404, envelope(null, { code: 'not_found', message: 'Not found' }), cors); // no row / malformed id
   console.error('[public-api] db error', e.code, e.message);
   if (e.code === '23505') return jsonResponse(409, envelope(null, { code: 'conflict', message: 'A record with these values already exists' }), cors);
   if (e.code === '23503' || e.code === '23502' || e.code === '23514') return jsonResponse(422, envelope(null, { code: 'invalid', message: 'The record violates a database constraint' }), cors);
@@ -174,6 +175,9 @@ export default async (req: Request): Promise<Response> => {
   if (!db) return fail(500, 'internal', 'API is not configured');
   const key = await authenticate(db, req.headers.get('authorization'));
   if (!key) return fail(401, 'unauthorized', 'Invalid or revoked API key', {}, { 'WWW-Authenticate': 'Bearer' });
+
+  // a key without a workspace would read/write every tenant's rows with the service role: only the explicit single-tenant configuration may use one
+  if (!key.workspace_id && !(await isExplicitOpenMode(db))) return fail(403, 'forbidden', 'This API key is not bound to a workspace');
 
   const allowed = await rateAllowed(db, `api-v1:${key.id}`, RATE_LIMIT, RATE_WINDOW_S, 'public-api');
   if (allowed === null) return fail(503, 'unavailable', 'Rate limit check unavailable');
@@ -216,7 +220,7 @@ export default async (req: Request): Promise<Response> => {
         q = q.gte('updated_at', new Date(since).toISOString());
       }
       const { data, error } = await q.order('updated_at', { ascending: false }).order('id', { ascending: true }).range(off, off + limit); // limit + 1 rows
-      if (error) return dbError(error, cors)!;
+      if (error) return dbError(error, cors);
       const rows = (data ?? []) as Obj[];
       const more = rows.length > limit;
       return out(200, envelope(rows.slice(0, limit), null, more ? off + limit : null));
@@ -224,14 +228,14 @@ export default async (req: Request): Promise<Response> => {
 
     if (req.method === 'GET') {
       const { data, error } = await scoped(db.from(res.table).select(res.select)).eq('id', id).maybeSingle();
-      if (error) return error.code === '22P02' ? fail(404, 'not_found', 'Not found') : dbError(error, cors)!;
+      if (error) return error.code === '22P02' ? fail(404, 'not_found', 'Not found') : dbError(error, cors);
       return data ? out(200, envelope(data)) : fail(404, 'not_found', 'Not found');
     }
 
     if (req.method === 'DELETE') {
       if (!res.softDelete) return fail(405, 'method_not_allowed', `${segs[0]} cannot be deleted through the API`, {}, { Allow: 'GET, POST, PATCH' });
       const { data, error } = await scoped(db.from(res.table).update({ deleted_at: new Date().toISOString() }).eq('id', id)).select('id');
-      if (error) return error.code === '22P02' ? fail(404, 'not_found', 'Not found') : dbError(error, cors)!;
+      if (error) return error.code === '22P02' ? fail(404, 'not_found', 'Not found') : dbError(error, cors);
       return data?.length ? out(200, envelope({ id, deleted: true })) : fail(404, 'not_found', 'Not found');
     }
 
@@ -246,15 +250,15 @@ export default async (req: Request): Promise<Response> => {
 
     if (req.method === 'POST') {
       const insert: Obj = { ...row };
-      if (key.workspace_id) insert.workspace_id = key.workspace_id;
+      if (key.workspace_id) insert.workspace_id = key.workspace_id; // forced from the key, never from the body
       if (key.created_by) insert.created_by = key.created_by;
       const { data, error } = await db.from(res.table).insert(insert).select(res.select).single();
-      if (error) return dbError(error, cors) ?? fail(422, 'invalid', 'Invalid value');
+      if (error) return dbError(error, cors);
       return out(201, envelope(data));
     }
     if (!Object.keys(row).length) return fail(422, 'invalid', 'No updatable fields in body', { details: [{ field: '*', message: `allowed: ${Object.keys(res.fields).join(', ')}` }] });
     const { data, error } = await scoped(db.from(res.table).update({ ...row, updated_at: new Date().toISOString() }).eq('id', id)).select(res.select);
-    if (error) return error.code === '22P02' ? fail(404, 'not_found', 'Not found') : dbError(error, cors) ?? fail(422, 'invalid', 'Invalid value');
+    if (error) return error.code === '22P02' ? fail(404, 'not_found', 'Not found') : dbError(error, cors);
     return data?.length ? out(200, envelope(data[0])) : fail(404, 'not_found', 'Not found');
   } catch (e: any) {
     console.error('[public-api]', e?.message || e);

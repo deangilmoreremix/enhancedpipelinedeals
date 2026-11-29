@@ -38,11 +38,24 @@ describe('usePermissions', () => {
   });
 
   it('reports loading while a signed-in user has no resolved role yet, then resolves', () => {
-    usePermissionStore.setState({ userId: 'me', role: null, isLoading: false, loadedAt: Date.now() });
+    usePermissionStore.setState({ userId: 'me', role: null, isLoading: true, loadedAt: Date.now() });
     render(<Probe />);
     expect(screen.getByTestId('loading')).toHaveTextContent('true');
-    act(() => { usePermissionStore.setState({ role: 'viewer' }); });
+    act(() => { usePermissionStore.setState({ role: 'viewer', isLoading: false }); });
     expect(screen.getByTestId('loading')).toHaveTextContent('false');
+  });
+
+  it('stays loading while a load is in flight, even with a role from a previous load', () => {
+    usePermissionStore.setState({ userId: 'me', role: 'viewer', isLoading: true, loadedAt: Date.now() });
+    render(<Probe />);
+    expect(screen.getByTestId('loading')).toHaveTextContent('true');
+  });
+
+  it('a resolved load that left no role is loaded (not a permanent Loading) and falls back to member', () => {
+    usePermissionStore.setState({ userId: 'me', role: null, rlsMode: 'workspace', isLoading: false, loadedAt: Date.now() });
+    render(<Probe />);
+    expect(screen.getByTestId('loading')).toHaveTextContent('false');
+    expect(screen.getByTestId('role')).toHaveTextContent('member');
   });
 
   it('signed out: everything allowed', () => {

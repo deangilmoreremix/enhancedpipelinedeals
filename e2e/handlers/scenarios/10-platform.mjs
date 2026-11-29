@@ -75,26 +75,73 @@ export default async function ({ t, openai, supa, loadFunction }) {
     assert.equal((await keys({ method: 'POST', token: 'admin-jwt', body: '{nope' })).status, 400);
     assert.equal(supa.table('api_keys').length, 2);
   });
-  await t('api-keys: GET lists own keys for a manager, all keys for an admin; DELETE revokes own (404 for others, admin any)', async () => {
+  await t('api-keys: GET lists own keys for a manager, all keys OF THE CALLER\'S WORKSPACE for an admin; DELETE revokes own (404 for others, admin any in the workspace)', async () => {
     seedKeys();
     supa.reset({ api_keys: [
-      { id: 'k-m', name: 'm', prefix: 'aaaaaaaa', key_hash: 'h1', scopes: ['read'], created_by: 'user-m', created_at: '2026-01-01T00:00:00Z', revoked_at: null },
-      { id: 'k-a', name: 'a', prefix: 'bbbbbbbb', key_hash: 'h2', scopes: ['read'], created_by: 'user-a', created_at: '2026-01-02T00:00:00Z', revoked_at: null },
+      { id: 'k-m', name: 'm', prefix: 'aaaaaaaa', key_hash: 'h1', scopes: ['read'], workspace_id: WS1, created_by: 'user-m', created_at: '2026-01-01T00:00:00Z', revoked_at: null },
+      { id: '11111111-1111-4111-8111-111111111111', name: 'a', prefix: 'bbbbbbbb', key_hash: 'h2', scopes: ['read'], workspace_id: WS1, created_by: 'user-a', created_at: '2026-01-02T00:00:00Z', revoked_at: null },
     ] });
+    const KA = '11111111-1111-4111-8111-111111111111';
     assert.deepEqual((await jsonOf(await keys({ method: 'GET', token: 'manager-jwt' }))).keys.map((k) => k.id), ['k-m']);
     const adminList = (await jsonOf(await keys({ method: 'GET', token: 'admin-jwt' }))).keys;
-    assert.deepEqual(adminList.map((k) => k.id).sort(), ['k-a', 'k-m']);
-    assert.equal(adminList.find((k) => k.id === 'k-a').mine, true);
-    assert.equal((await keys({ method: 'DELETE', token: 'manager-jwt', url: 'http://localhost/api/keys?id=k-a' })).status, 404, "manager cannot revoke another user's key");
-    assert.equal(supa.table('api_keys').find((k) => k.id === 'k-a').revoked_at, null);
-    const ok = await keys({ method: 'DELETE', token: 'manager-jwt', url: 'http://localhost/api/keys?id=k-m' });
+    assert.deepEqual(adminList.map((k) => k.id).sort(), [KA, 'k-m'].sort());
+    assert.equal(adminList.find((k) => k.id === KA).mine, true);
+    assert.equal((await keys({ method: 'DELETE', token: 'manager-jwt', url: `http://localhost/api/keys?id=${KA}` })).status, 404, "manager cannot revoke another user's key");
+    assert.equal(supa.table('api_keys').find((k) => k.id === KA).revoked_at, null);
+    const KM = '22222222-2222-4222-8222-222222222222';
+    supa.table('api_keys').find((k) => k.id === 'k-m').id = KM;
+    const ok = await keys({ method: 'DELETE', token: 'manager-jwt', url: `http://localhost/api/keys?id=${KM}` });
     assert.equal(ok.status, 200);
     assert.ok((await jsonOf(ok)).revoked_at);
-    assert.ok(supa.table('api_keys').find((k) => k.id === 'k-m').revoked_at);
-    assert.equal((await keys({ method: 'DELETE', token: 'manager-jwt', url: 'http://localhost/api/keys?id=k-m' })).status, 404, 'already revoked');
-    assert.equal((await keys({ method: 'DELETE', token: 'admin-jwt', url: 'http://localhost/api/keys?id=k-a' })).status, 200, 'admin may revoke any');
+    assert.ok(supa.table('api_keys').find((k) => k.id === KM).revoked_at);
+    assert.equal((await keys({ method: 'DELETE', token: 'manager-jwt', url: `http://localhost/api/keys?id=${KM}` })).status, 404, 'already revoked');
+    assert.equal((await keys({ method: 'DELETE', token: 'admin-jwt', url: `http://localhost/api/keys?id=${KA}` })).status, 200, 'admin may revoke any key of their workspace');
     assert.equal((await keys({ method: 'DELETE', token: 'admin-jwt' })).status, 400, 'id required');
     assert.equal((await keys({ method: 'PUT', token: 'admin-jwt' })).status, 405);
+  });
+  await t('api-keys: DELETE ?id= must be a uuid (400 before any query)', async () => {
+    seedKeys(); const n0 = supa.log.length;
+    for (const id of ['k-1', "1' or '1'='1", 'null', '1234']) assert.equal((await keys({ method: 'DELETE', token: 'admin-jwt', url: `http://localhost/api/keys?id=${encodeURIComponent(id)}` })).status, 400, id);
+    assert.ok(!supa.log.slice(n0).some((l) => /\/rest\/v1\/api_keys/.test(l.path ?? '') && l.method === 'PATCH'), 'no update attempted');
+  });
+  await t('api-keys: an admin of workspace A can neither list nor revoke workspace B keys (and vice versa); keys never cross tenants', async () => {
+    const KB = '33333333-3333-4333-8333-333333333333', KA = '44444444-4444-4444-8444-444444444444';
+    supa.reset({ api_keys: [
+      { id: KA, name: 'a', prefix: 'aaaaaaaa', key_hash: 'h1', scopes: ['read'], workspace_id: WS1, created_by: 'user-a', created_at: '2026-01-01T00:00:00Z', revoked_at: null },
+      { id: KB, name: 'b', prefix: 'bbbbbbbb', key_hash: 'h2', scopes: ['read'], workspace_id: WS2, created_by: 'user-a2', created_at: '2026-01-02T00:00:00Z', revoked_at: null },
+    ] });
+    assert.deepEqual((await jsonOf(await keys({ method: 'GET', token: 'admin-jwt' }))).keys.map((k) => k.id), [KA]);
+    assert.deepEqual((await jsonOf(await keys({ method: 'GET', token: 'admin2-jwt' }))).keys.map((k) => k.id), [KB]);
+    assert.equal((await keys({ method: 'DELETE', token: 'admin-jwt', url: `http://localhost/api/keys?id=${KB}` })).status, 404);
+    assert.equal(supa.table('api_keys').find((k) => k.id === KB).revoked_at, null, 'ws-2 key still active');
+    assert.equal((await keys({ method: 'DELETE', token: 'admin2-jwt', url: `http://localhost/api/keys?id=${KA}` })).status, 404);
+    assert.equal(supa.table('api_keys').find((k) => k.id === KA).revoked_at, null);
+    // an admin with NO workspace (and not in explicit open mode) only ever reaches their own keys
+    supa.table('api_keys').push({ id: '55555555-5555-4555-8555-555555555555', name: 'n', prefix: 'cccccccc', key_hash: 'h3', scopes: ['read'], workspace_id: null, created_by: 'user-nw', created_at: '2026-01-03T00:00:00Z', revoked_at: null });
+    assert.deepEqual((await jsonOf(await keys({ method: 'GET', token: 'nows-admin-jwt' }))).keys.map((k) => k.id), ['55555555-5555-4555-8555-555555555555']);
+  });
+  await t('api-keys: POST fails CLOSED (409, nothing minted) when the user has no workspace or current_workspace_id errors; explicit open mode is the only single-tenant exception', async () => {
+    const msg = 'No workspace for this user; API keys are workspace-scoped';
+    supa.reset();
+    for (const token of ['nows-admin-jwt', 'nows-manager-jwt']) {
+      const r = await keys({ method: 'POST', token, body: { name: 'x' } });
+      assert.equal(r.status, 409, token); assert.deepEqual(await jsonOf(r), { ok: false, error: msg });
+    }
+    supa.failNext('POST', '/rpc/current_workspace_id', 500);
+    const e = await keys({ method: 'POST', token: 'admin-jwt', body: { name: 'x' } });
+    assert.equal(e.status, 409); assert.equal((await jsonOf(e)).error, msg);
+    assert.equal(supa.table('api_keys').length, 0, 'no key minted');
+    // flag says workspace / unreadable -> still closed
+    supa.reset({ app_settings: [{ id: 'a1', user_id: null, setting_key: 'rls_mode', setting_value: 'workspace', updated_at: '2026-01-01T00:00:00Z' }] });
+    assert.equal((await keys({ method: 'POST', token: 'nows-admin-jwt', body: { name: 'x' } })).status, 409);
+    supa.reset({ app_settings: [{ id: 'a1', user_id: null, setting_key: 'rls_mode', setting_value: 'open', updated_at: '2026-01-01T00:00:00Z' }] });
+    supa.failNext('GET', '/rest/v1/app_settings', 500);
+    assert.equal((await keys({ method: 'POST', token: 'nows-admin-jwt', body: { name: 'x' } })).status, 409, 'flag unreadable -> closed');
+    assert.equal(supa.table('api_keys').length, 0);
+    // explicit single-tenant configuration: a workspace-less key is allowed
+    supa.reset({ app_settings: [{ id: 'a1', user_id: null, setting_key: 'rls_mode', setting_value: 'open', updated_at: '2026-01-01T00:00:00Z' }] });
+    const ok = await keys({ method: 'POST', token: 'nows-admin-jwt', body: { name: 'x' } });
+    assert.equal(ok.status, 201); assert.equal(supa.table('api_keys')[0].workspace_id, null);
   });
   await t('api-keys: rate limited per user (20/min) -> 429; limiter failure -> 503', async () => {
     seedKeys();
@@ -304,12 +351,37 @@ export default async function ({ t, openai, supa, loadFunction }) {
     assert.equal(c.headers.get('allow'), 'GET, POST, PATCH');
     assert.equal(supa.table('contacts').length, 2, 'contacts untouched');
   });
-  await t('public-api: a key without workspace_id is not workspace-filtered (documented), writes then carry no workspace_id', async () => {
+  await t('public-api: a key without workspace_id is rejected 403 (service role would read every tenant) unless the explicit single-tenant open mode is configured', async () => {
     seedApi();
     supa.table('api_keys').find((k) => k.id === 'kid-rw').workspace_id = null;
+    const n0 = supa.log.length;
+    for (const [method, path, body] of [['GET', 'deals'], ['GET', 'deals/d1'], ['POST', 'deals', { title: 'Loose' }], ['PATCH', 'deals/d1', { title: 'x' }], ['DELETE', 'deals/d1']]) {
+      const r = await api(path, { method, body });
+      assert.equal(r.status, 403, method); const j = await env(r);
+      assert.equal(j.error.code, 'forbidden'); assert.equal(j.error.message, 'This API key is not bound to a workspace');
+    }
+    assert.equal(supa.table('deals').length, 4, 'nothing inserted'); assert.equal(supa.table('deals').find((d) => d.id === 'd1').title, 'Alpha rollout');
+    assert.ok(!supa.log.slice(n0).some((l) => /\/rest\/v1\/deals/.test(l.path ?? '')), 'no deals query ran');
+    // explicit single-tenant configuration (rls_mode = open): documented legacy behaviour (no filter, writes carry no workspace_id)
+    supa.table('app_settings').push({ id: 'a1', user_id: null, setting_key: 'rls_mode', setting_value: 'open', updated_at: '2026-01-01T00:00:00Z' });
     assert.equal((await env(await api('deals'))).data.length, 3, 'all non-deleted deals');
     const j = await env(await api('deals', { method: 'POST', body: { title: 'Loose' } }));
-    assert.ok(!('workspace_id' in supa.table('deals').find((d) => d.id === j.data.id)) || supa.table('deals').find((d) => d.id === j.data.id).workspace_id == null);
+    const row = supa.table('deals').find((d) => d.id === j.data.id);
+    assert.ok(!('workspace_id' in row) || row.workspace_id == null);
+  });
+  await t('public-api: POST forces workspace_id from the key (a body workspace_id is ignored); dbError sites always answer a concrete envelope (404 for PGRST116 / 22P02, 500 otherwise, never null)', async () => {
+    seedApi();
+    const j = await env(await api('deals', { method: 'POST', body: { title: 'Mine', workspace_id: WS2 } }));
+    assert.equal(supa.table('deals').find((d) => d.id === j.data.id).workspace_id, WS1);
+    for (const [code, status, errCode] of [['PGRST116', 404, 'not_found'], ['22P02', 404, 'not_found'], ['XX000', 500, 'internal']]) {
+      for (const [method, path, body, pathPart, httpMethod] of [['GET', 'deals', undefined, '/rest/v1/deals', 'GET'], ['GET', 'deals/d1', undefined, '/rest/v1/deals', 'GET'], ['POST', 'deals', { title: 'n' }, '/rest/v1/deals', 'POST'], ['PATCH', 'deals/d1', { title: 'n' }, '/rest/v1/deals', 'PATCH'], ['DELETE', 'deals/d1', undefined, '/rest/v1/deals', 'PATCH']]) {
+        seedApi(); supa.failNext(httpMethod, pathPart, 400, { code, message: 'SECRET' });
+        const r = await api(path, { method, body });
+        const jj = await env(r);
+        assert.equal(r.status, status, `${method} ${path} ${code}`); assert.equal(jj.error.code, errCode, `${method} ${path} ${code}`);
+        assert.ok(!JSON.stringify(jj).includes('SECRET'));
+      }
+    }
   });
   await t('public-api: CORS is off by default (no Access-Control headers); enabled only for listed origins', async () => {
     seedApi();
@@ -344,12 +416,15 @@ export default async function ({ t, openai, supa, loadFunction }) {
   // ======================= workflow-webhook
   const TOKEN = 'tok_abcdefghijklmnopqrstuvwx1234';
   const wfRow = (o = {}) => ({
-    id: 'w1', name: 'Hooked', is_active: true, webhook_enabled: true, settings: { isActive: true },
+    id: 'w1', name: 'Hooked', is_active: true, webhook_enabled: true, created_by: 'user-a', settings: { isActive: true },
     triggers: [], stages: [{ id: 's0', type: 'trigger', connections: ['sn'] }, { id: 'sn', type: 'action', action: { type: 'notification', name: 'N', config: { notificationMessage: 'Webhook {{payload.who}} on {{title}}' } } }],
     ...o,
   });
   const hookRow = (o = {}) => ({ workflow_id: 'w1', token: TOKEN, enabled: true, ...o });
-  const seedHook = (wf = {}, extra = {}, hk = {}) => supa.reset({ deal_workflows: [wfRow(wf)], workflow_webhooks: [hookRow(hk)], deals: [{ id: 'd1', title: 'Big deal', value: 5000, stage: 'proposal', contact_id: null, deleted_at: null }], ...extra });
+  const seedHook = (wf = {}, extra = {}, hk = {}) => supa.reset({
+    deal_workflows: [wfRow(wf)], workflow_webhooks: [hookRow(hk)],
+    user_roles: [{ user_id: 'user-a', role_id: 'r-admin', workspace_id: WS1, assigned_at: '2026-01-01T00:00:00Z', expires_at: null }],
+    deals: [{ id: 'd1', title: 'Big deal', value: 5000, stage: 'proposal', contact_id: null, deleted_at: null, workspace_id: WS1 }], ...extra });
   const hook = (token = TOKEN, o = {}) => callV2(hookFn, { url: `http://localhost/api/workflow/hook/${token}`, token: null, ...o });
 
   await t('workflow-webhook: config.path; POST with a valid token runs the workflow -> 202 {executionId}; payload stored in the execution', async () => {
@@ -369,6 +444,21 @@ export default async function ({ t, openai, supa, loadFunction }) {
     assert.equal(ex.context.inputData.eventType, 'webhook');
     assert.equal(ex.status, 'completed');
     assert.equal(supa.table('notifications')[0]?.message, 'Webhook zapier on Big deal', 'template saw payload + deal');
+  });
+  await t('workflow-webhook: payload deal_id of ANOTHER workspace -> same generic 422 as an unknown deal_id; nothing runs; the deal row is not spread into inputData', async () => {
+    const foreign = { id: 'd-foreign', title: 'Secret', value: 1, stage: 'proposal', deleted_at: null, workspace_id: WS2, notes: 'TOPSECRET' };
+    seedHook({}, { deals: [{ id: 'd1', title: 'Big deal', value: 5000, stage: 'proposal', deleted_at: null, workspace_id: WS1, custom_fields: { k: 1 } }, foreign, { ...foreign, id: 'd-nows', workspace_id: null }] });
+    const miss = await hook(TOKEN, { method: 'POST', body: { deal_id: 'nope' } });
+    const missBody = await miss.text(); assert.equal(miss.status, 422);
+    for (const deal_id of ['d-foreign', 'd-nows']) {
+      const r = await hook(TOKEN, { method: 'POST', body: { deal_id } });
+      assert.equal(r.status, 422, deal_id); assert.equal(await r.text(), missBody);
+    }
+    assert.equal(supa.table('workflow_executions').length, 0); assert.equal(supa.table('notifications').length, 0);
+    const ok = await jsonOf(await hook(TOKEN, { method: 'POST', body: { deal_id: 'd1', who: 'z' } }));
+    const input = supa.table('workflow_executions').find((e) => e.id === ok.executionId).context.inputData;
+    assert.equal(input.title, 'Big deal'); assert.equal(input.record.id, 'd1');
+    assert.ok(!('workspace_id' in input) && !('custom_fields' in input), 'raw row not spread at the top level');
   });
   await t('workflow-webhook: no deal_id / empty body is fine; the token via context.params works too', async () => {
     seedHook();

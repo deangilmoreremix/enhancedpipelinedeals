@@ -122,6 +122,26 @@ describe('dealTasksService (supabase)', () => {
     await expect(updateTask(DEAL, 't1', { status: 'done' })).rejects.toMatchObject({ code: '42501' });
   });
 
+  it('maps the creator (tasks.user_id) onto the model', async () => {
+    mockResults.tasks = { data: [row({ user_id: USER })], error: null };
+    const t = await listTasks(DEAL);
+    expect(t[0].userId).toBe(USER);
+  });
+
+  it('degrades gracefully when task_targets is missing on update', async () => {
+    mockResults.tasks = { data: [row()], error: null };
+    mockResults.task_targets = { data: null, error: { code: '42P01', message: 'relation "task_targets" does not exist' } };
+    const t = await updateTask(DEAL, 't1', { targets: [{ type: 'contact', id: CONTACT }] });
+    expect(t.targets).toEqual([{ type: 'contact', id: CONTACT }]);
+    expect(ops('tasks').find(([o]) => o === 'update')![1][0]).toMatchObject({ contact_id: CONTACT });
+  });
+
+  it('still throws other task_targets errors on update', async () => {
+    mockResults.tasks = { data: [row()], error: null };
+    mockResults.task_targets = { data: null, error: new Error('boom') };
+    await expect(updateTask(DEAL, 't1', { targets: [{ type: 'contact', id: CONTACT }] })).rejects.toThrow('boom');
+  });
+
   it('replaces targets via task_targets', async () => {
     mockResults.tasks = { data: [row()], error: null };
     mockResults.task_targets = { data: [{ task_id: 't1', target_type: 'deal', target_id: DEAL }], error: null };

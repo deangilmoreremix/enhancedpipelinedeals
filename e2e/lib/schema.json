@@ -288,6 +288,20 @@
                 "security_definer": true
             }
         ],
+        "can_view_target": [
+            {
+                "args": "p_type text, p_id uuid",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "boolean",
+                "identity": "p_type text, p_id uuid",
+                "volatility": "s",
+                "security_definer": true
+            }
+        ],
         "company_rollups": [
             {
                 "args": "p_company_ids uuid[] DEFAULT NULL::uuid[]",
@@ -434,6 +448,33 @@
                 ],
                 "returns": "text",
                 "identity": "p text",
+                "volatility": "i",
+                "security_definer": false
+            }
+        ],
+        "workflow_in_scope": [
+            {
+                "args": "p_workflow uuid",
+                "execute": [
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "boolean",
+                "identity": "p_workflow uuid",
+                "volatility": "s",
+                "security_definer": true
+            }
+        ],
+        "storage_contact_id": [
+            {
+                "args": "p_name text",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "uuid",
+                "identity": "p_name text",
                 "volatility": "i",
                 "security_definer": false
             }
@@ -669,6 +710,20 @@
                 "security_definer": false
             }
         ],
+        "note_visible_via_targets": [
+            {
+                "args": "p_note uuid",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "boolean",
+                "identity": "p_note uuid",
+                "volatility": "s",
+                "security_definer": true
+            }
+        ],
         "publish_workflow_version": [
             {
                 "args": "p_workflow_id uuid, p_note text DEFAULT NULL::text",
@@ -706,6 +761,34 @@
                 "returns": "TABLE(group_key text, ids uuid[], names text[], reason text)",
                 "identity": "",
                 "volatility": "s",
+                "security_definer": false
+            }
+        ],
+        "task_visible_via_targets": [
+            {
+                "args": "p_task uuid",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "boolean",
+                "identity": "p_task uuid",
+                "volatility": "s",
+                "security_definer": true
+            }
+        ],
+        "api_keys_require_workspace": [
+            {
+                "args": "",
+                "execute": [
+                    "anon",
+                    "authenticated",
+                    "service_role"
+                ],
+                "returns": "trigger",
+                "identity": "",
+                "volatility": "v",
                 "security_definer": false
             }
         ],

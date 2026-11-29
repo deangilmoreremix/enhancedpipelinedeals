@@ -263,7 +263,7 @@ export async function executeCreateTask(action: ServerAction, ctx: StepContext, 
       title,
       notes: f.notes ?? cfg.description ?? null,
       due_date: due,
-      status: 'open',
+      status: 'todo',
       deal_id: dealIdOf(ctx),
       created_by_agent: true
     };

@@ -4,7 +4,7 @@
  * for databases where that RPC has not been migrated yet.
  * Scheduled invocation lives in workflow-runner.ts.
  */
-import { authUser, callerRole, rateLimited, CORS_HEADERS } from './_openai';
+import { authUser, callerRole, rateLimited, userClient, CORS_HEADERS } from './_openai';
 import { rerunExecution, resumeExecution, runWorkflowBatch, runWorkflowManually, serviceClient } from './workflow-runner';
 
 const RUN_NOW_LIMIT = 6;
@@ -47,6 +47,18 @@ export default async (req: Request): Promise<Response> => {
   const body = (await req.json().catch(() => ({}))) as { action?: string; executionId?: string; workflowId?: string; dealId?: string };
   if (body.action === 'manual') {
     if (!body.workflowId || !body.dealId) return reply(400, { ok: false, error: 'workflowId and dealId are required' });
+    // a non-service caller must be able to see BOTH rows under their own RLS (caller-scoped client); the runner itself then pins the deal
+    // to the workflow's workspace. Anything invisible answers like a missing record.
+    if (!user.service) {
+      const uc = userClient(authHeader);
+      if (!uc) return reply(500, { ok: false, error: 'Run failed' });
+      const [{ data: w }, { data: d }] = await Promise.all([
+        uc.from('deal_workflows').select('id').eq('id', body.workflowId).maybeSingle(),
+        uc.from('deals').select('id').eq('id', body.dealId).maybeSingle()
+      ]);
+      if (!w) return reply(422, { ok: false, error: 'Workflow not found' });
+      if (!d) return reply(422, { ok: false, error: 'Deal not found' });
+    }
     try {
       const r = await runWorkflowManually({ db }, { workflowId: body.workflowId, dealId: body.dealId });
       return reply(r.ok ? 200 : 422, r);

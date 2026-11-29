@@ -14,7 +14,8 @@ interface Props {
   canCreate: boolean;
   canEdit: (t: DealTask) => boolean;
   canDelete: (t: DealTask) => boolean;
-  onMove: (taskId: string, status: DealTaskStatus, index: number) => void;
+  /** `visibleIds`: the rendered (filtered) destination column, so hidden tasks can't shift the drop index. */
+  onMove: (taskId: string, status: DealTaskStatus, index: number, visibleIds: string[]) => void;
   onAdd: (title: string, status: DealTaskStatus) => Promise<unknown>;
   onDelete: (t: DealTask) => void;
   onOpenDeal: (dealId: string) => void;
@@ -69,7 +70,8 @@ export const TaskBoard: React.FC<Props> = ({ tasks, users, deals, canCreate, can
 
   const onDragEnd = (r: DropResult) => {
     if (!r.destination) return;
-    onMove(r.draggableId, r.destination.droppableId as DealTaskStatus, r.destination.index);
+    const dest = r.destination.droppableId as DealTaskStatus;
+    onMove(r.draggableId, dest, r.destination.index, (cols[dest] ?? []).map(t => t.id));
   };
 
   return (

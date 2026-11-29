@@ -1,5 +1,5 @@
 import type { Handler } from "@netlify/functions";
-import { SPECIALISTS, runSpecialistOnce, checkLeadAccess } from "./_sdrAgents";
+import { SPECIALISTS, runSpecialistOnce, checkLeadAccess, NOT_PERMITTED } from "./_sdrAgents";
 import { authUser, rateLimited, json, CORS_HEADERS } from "./_openai";
 import { superpowersSkillRegistry } from "../../skills/registry";
 
@@ -53,7 +53,7 @@ export const handler: Handler = async (event) => {
       if (SPECIALISTS.some((a) => a.id === skillId)) {
         // SDR tools run with the service role: the caller must be able to see the contact under RLS first
         const denied = await checkLeadAccess(authHeader, contactId);
-        if (denied) return json(denied.endsWith("not found") ? 404 : 500, { error: denied });
+        if (denied) return json(denied === NOT_PERMITTED ? 404 : 500, { error: denied });
         const result = await runSpecialistOnce(skillId, contactId, body.goal);
         return {
           statusCode: 200,

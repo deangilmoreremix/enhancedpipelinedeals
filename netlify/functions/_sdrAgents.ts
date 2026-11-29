@@ -15,6 +15,7 @@
 import {
   Agent,
   OpenAIConversationsSession,
+  RunContext,
   run,
   setDefaultOpenAIKey,
   tool,
@@ -48,21 +49,57 @@ const model = (tier: 'fast' | 'default' | 'deep' = 'default') => resolveTier(tie
 // access control + signed resume state
 // ---------------------------------------------------------------------------
 
+export const NOT_PERMITTED = 'Not found or not permitted';
+export const ACCESS_UNAVAILABLE = 'Access check unavailable';
+
 /**
  * The SDR tools below run with the service role, so a run must only start for a lead (and deal) the CALLER can see.
  * The check uses the caller's own JWT (RLS applies). Returns an error message, or null when access is fine.
+ * Messages are generic on purpose (no Supabase error text, no config hints): NOT_PERMITTED -> callers answer 404,
+ * anything else (ACCESS_UNAVAILABLE) -> 500. Details are logged server-side only.
  */
 export async function checkLeadAccess(authHeader: string | undefined, leadId: string, dealId?: string | null): Promise<string | null> {
   const asUser = userClient(authHeader);
-  if (!asUser) return 'SUPABASE_URL / SUPABASE_ANON_KEY are not configured on the server';
+  if (!asUser) { console.error('[sdr] checkLeadAccess: SUPABASE_URL / SUPABASE_ANON_KEY are not configured'); return ACCESS_UNAVAILABLE; }
   const { data: lead, error } = await asUser.from('contacts').select('id').eq('id', leadId).maybeSingle();
-  if (error) return error.message;
-  if (!lead) return 'Lead not found';
+  if (error) { console.error('[sdr] checkLeadAccess contacts:', error.message); return error.code === '22P02' ? NOT_PERMITTED : ACCESS_UNAVAILABLE; }
+  if (!lead) return NOT_PERMITTED;
   if (dealId) {
     const { data: deal, error: dErr } = await asUser.from('deals').select('id').eq('id', dealId).maybeSingle();
-    if (dErr) return dErr.message;
-    if (!deal) return 'Deal not found';
+    if (dErr) { console.error('[sdr] checkLeadAccess deals:', dErr.message); return dErr.code === '22P02' ? NOT_PERMITTED : ACCESS_UNAVAILABLE; }
+    if (!deal) return NOT_PERMITTED;
   }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// per-run target binding
+// ---------------------------------------------------------------------------
+
+/** What one SDR run is authorised to touch: the contact checked by checkLeadAccess (+ the deal the caller named, also checked). */
+export interface SdrRunContext { leadId: string; dealId?: string | null }
+export const sdrRunContext = (leadId: string, dealId?: string | null): SdrRunContext => ({ leadId, dealId: dealId ?? null });
+
+type ToolCtx = { context?: unknown } | undefined;
+const runCtx = (c: ToolCtx): SdrRunContext | null => {
+  const v = c?.context as Partial<SdrRunContext> | undefined;
+  return v && typeof v.leadId === 'string' && v.leadId ? { leadId: v.leadId, dealId: v.dealId ?? null } : null;
+};
+const OUT_OF_SCOPE = { error: 'Target is outside the authorised lead for this run' };
+
+/** Tools run with the service role, so a model-supplied lead_id must equal the contact the caller was authorised for. */
+function guardLead(c: ToolCtx, leadId: string): { error: string } | null {
+  const rc = runCtx(c);
+  return rc && rc.leadId === leadId ? null : OUT_OF_SCOPE;
+}
+
+/** A deal is in scope when it is the deal the caller named (visibility already checked) or belongs to the authorised contact. */
+async function guardDeal(c: ToolCtx, dealId: string): Promise<{ error: string } | null> {
+  const rc = runCtx(c);
+  if (!rc) return OUT_OF_SCOPE;
+  if (rc.dealId && rc.dealId === dealId) return null;
+  const { data, error } = await db().from('deals').select('id,contact_id').eq('id', dealId).is('deleted_at', null).maybeSingle();
+  if (error || !data || (data as any).contact_id !== rc.leadId) return OUT_OF_SCOPE;
   return null;
 }
 
@@ -106,7 +143,8 @@ export const getLeadContext = tool({
   name: 'get_lead_context',
   description: 'Load the CRM record for a lead: contact details, open deals and recent activity. ALWAYS call this before planning outreach.',
   parameters: z.object({ lead_id: z.string().describe('SmartCRM contact id') }),
-  async execute({ lead_id }) {
+  async execute({ lead_id }, c) {
+    const bad = guardLead(c, lead_id); if (bad) return bad;
     const { data: contact, error } = await db().from('contacts').select('*').eq('id', lead_id).maybeSingle();
     if (error) return { error: error.message };
     if (!contact) return { error: 'Lead not found' };
@@ -129,9 +167,10 @@ export const createFollowupTask = tool({
     due_date: z.string().nullable().describe('ISO date, or null'),
     notes: z.string().nullable(),
   }),
-  async execute({ lead_id, title, due_date, notes }) {
+  async execute({ lead_id, title, due_date, notes }, c) {
+    const bad = guardLead(c, lead_id); if (bad) return bad;
     const { data, error } = await db().from('tasks')
-      .insert({ contact_id: lead_id, title, due_date, notes, status: 'open', created_by_agent: true })
+      .insert({ contact_id: lead_id, title, due_date, notes, status: 'todo', created_by_agent: true })
       .select('id').single();
     return error ? { error: error.message } : { success: true, task_id: (data as any).id };
   },
@@ -145,7 +184,8 @@ export const updatePipelineStage = tool({
     stage: z.enum(['qualification', 'proposal', 'negotiation', 'closed-won', 'closed-lost']),
   }),
   needsApproval: async (_ctx, { stage }) => stage === 'closed-won' || stage === 'closed-lost',
-  async execute({ deal_id, stage }) {
+  async execute({ deal_id, stage }, c) {
+    const bad = await guardDeal(c, deal_id); if (bad) return bad;
     const { error } = await db().from('deals').update({ stage, updated_at: new Date().toISOString() }).eq('id', deal_id);
     return error ? { error: error.message } : { success: true, deal_id, stage };
   },
@@ -160,7 +200,8 @@ export const scheduleMeeting = tool({
     duration_minutes: z.number().int().min(5).max(240),
     title: z.string(),
   }),
-  async execute({ lead_id, start_iso, duration_minutes, title }) {
+  async execute({ lead_id, start_iso, duration_minutes, title }, c) {
+    const bad = guardLead(c, lead_id); if (bad) return bad;
     const start = new Date(start_iso);
     if (Number.isNaN(start.getTime())) return { error: `Invalid start time: ${start_iso}` };
     const end = new Date(start.getTime() + duration_minutes * 60_000);
@@ -175,7 +216,8 @@ export const logAutopilotState = tool({
   name: 'log_autopilot_state',
   description: 'Persist the current autopilot plan/state for a lead. Call after you update a plan.',
   parameters: z.object({ lead_id: z.string(), state_json: z.string().describe('JSON string of the plan/state') }),
-  async execute({ lead_id, state_json }) {
+  async execute({ lead_id, state_json }, c) {
+    const bad = guardLead(c, lead_id); if (bad) return bad;
     let state: unknown;
     try { state = JSON.parse(state_json); } catch { return { error: 'state_json is not valid JSON' }; }
     const { error } = await db().from('autopilot_state')
@@ -188,7 +230,8 @@ export const saveActivity = tool({
   name: 'save_activity',
   description: 'Record an SDR activity (what was done and why) on the lead timeline.',
   parameters: z.object({ lead_id: z.string(), type: z.string(), description: z.string() }),
-  async execute({ lead_id, type, description }) {
+  async execute({ lead_id, type, description }, c) {
+    const bad = guardLead(c, lead_id); if (bad) return bad;
     const { error } = await db().from('activities')
       .insert({ contact_id: lead_id, type, description, metadata: { source: 'sdr-agent' }, created_at: new Date().toISOString() });
     return error ? { error: error.message } : { success: true };
@@ -210,7 +253,8 @@ export const queueOutboundMessage = tool({
     body: z.string(),
   }),
   needsApproval: true,
-  async execute({ lead_id, channel, subject, body }) {
+  async execute({ lead_id, channel, subject, body }, c) {
+    const bad = guardLead(c, lead_id); if (bad) return bad;
     const { data, error } = await db().from('outbound_messages')
       .insert({ contact_id: lead_id, channel, subject, body, status: 'queued', created_by_agent: true })
       .select('id').single();
@@ -400,6 +444,7 @@ export async function runSpecialistOnce(agentId: string, leadId: string, goal?: 
   const session = await sessionForLead(leadId);
   const result: any = await run(agent as any, `Lead id: ${leadId}\n${dealId ? `Deal id: ${dealId}\n` : ''}Goal: ${goal || 'Advance this lead toward a meeting.'}`, {
     session,
+    context: sdrRunContext(leadId, dealId),
     maxTurns: 12,
   } as any);
   if (result.interruptions?.length) {

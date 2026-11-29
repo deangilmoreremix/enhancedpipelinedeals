@@ -33,9 +33,27 @@ export type CustomImportField = `cf:${string}`;
 /** Mapping for each file column (by index): the deal field (or custom field) it feeds, or '' to skip it. */
 export type ColumnMapping = Array<ImportField | CustomImportField | ''>;
 
-/** Custom fields an import can write (stored types only: formulas are computed). */
+/**
+ * Custom fields an import can write: active DEAL fields of a stored type (formulas are computed). Contact / company
+ * definitions are never importable here (their keys must not leak into a deal's customFields); a definition
+ * without entityType is a legacy deal field.
+ */
 export const importableCustomFields = (defs: DealFieldDefinition[] = []): DealFieldDefinition[] =>
-  defs.filter(d => d.isActive && !isComputedType(d.type));
+  defs.filter(d => (d.entityType ?? 'deal') === 'deal' && d.isActive && !isComputedType(d.type));
+
+/** Importable custom-field definitions keyed by their mapping value (`cf:<key>`). */
+export const buildCustomFieldMap = (defs: DealFieldDefinition[] = []): Map<string, DealFieldDefinition> =>
+  new Map(importableCustomFields(defs).map(d => [`cf:${d.key}`, d]));
+
+const customMapCache = new WeakMap<DealFieldDefinition[], Map<string, DealFieldDefinition>>();
+const customMapFor = (ctx: NormalizeContext): Map<string, DealFieldDefinition> => {
+  if (ctx.customFieldMap) return ctx.customFieldMap;
+  const defs = ctx.customFieldDefs;
+  if (!defs) return new Map();
+  let m = customMapCache.get(defs);
+  if (!m) { m = buildCustomFieldMap(defs); customMapCache.set(defs, m); }
+  return m;
+};
 
 export const normalizeHeader = (h: string): string => h.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
@@ -53,19 +71,28 @@ const readSaved = (): SavedMapping => {
   }
 };
 
-/** Remember header -> field choices for the next import. */
-export function saveMappingPreference(headers: string[], mapping: ColumnMapping): void {
+/**
+ * Remember header -> field choices for the next import. With `touched` (column indexes the user changed), a column
+ * left unmapped that the user never touched is not written, so it never persists a '' that would suppress a later auto-match.
+ */
+export function saveMappingPreference(headers: string[], mapping: ColumnMapping, touched?: ReadonlySet<number>): void {
   try {
     if (typeof localStorage === 'undefined') return;
     const saved = readSaved();
-    headers.forEach((h, i) => { const k = normalizeHeader(h); if (k) saved[k] = mapping[i] ?? ''; });
+    headers.forEach((h, i) => {
+      const k = normalizeHeader(h);
+      if (!k) return;
+      const v = mapping[i] ?? '';
+      if (v === '' && touched && !touched.has(i)) return;
+      saved[k] = v;
+    });
     localStorage.setItem(MAPPING_KEY, JSON.stringify(saved));
   } catch {
     /* storage unavailable */
   }
 }
 
-/** Best-guess mapping: saved preference first, then exact synonym match, then partial match. Each field is used once. */
+/** Best-guess mapping: saved preference first, then exact synonym match, then partial match, then custom field label / key. Each field is used once. */
 export function autoMapHeaders(headers: string[], useSaved = true, customDefs: DealFieldDefinition[] = []): ColumnMapping {
   const result: ColumnMapping = headers.map(() => '');
   const taken = new Set<string>();
@@ -84,19 +111,20 @@ export function autoMapHeaders(headers: string[], useSaved = true, customDefs: D
     const idx = norm.findIndex((h, i) => result[i] === '' && field.synonyms.includes(h) && !(h in saved && saved[h] === ''));
     if (idx >= 0) { result[idx] = field.id; taken.add(field.id); }
   });
-  // 2b. unknown headers that match a custom field label / key become custom field columns
+  // 3. partial (header contains a synonym of 4+ chars)
+  IMPORT_FIELDS.forEach(field => {
+    if (taken.has(field.id)) return;
+    const idx = norm.findIndex((h, i) => result[i] === '' && !(h in saved) && h.length > 0 && field.synonyms.some(s => s.length >= 4 && h.includes(s)));
+    if (idx >= 0) { result[idx] = field.id; taken.add(field.id); }
+  });
+  // 4. still-unmapped headers that match a custom field label / key become custom field columns (after every built-in
+  //    exact / partial match, so existing mappings such as 'Account Notes' -> notes never change)
   customs.forEach(d => {
     const ck = `cf:${d.key}`;
     if (taken.has(ck)) return;
     const labels = [normalizeHeader(d.label), normalizeHeader(d.key)];
     const idx2 = norm.findIndex((h, i) => result[i] === '' && h.length > 0 && labels.includes(h) && !(h in saved && saved[h] === ''));
     if (idx2 >= 0) { result[idx2] = ck as CustomImportField; taken.add(ck); }
-  });
-  // 3. partial (header contains a synonym of 4+ chars)
-  IMPORT_FIELDS.forEach(field => {
-    if (taken.has(field.id)) return;
-    const idx = norm.findIndex((h, i) => result[i] === '' && !(h in saved) && h.length > 0 && field.synonyms.some(s => s.length >= 4 && h.includes(s)));
-    if (idx >= 0) { result[idx] = field.id; taken.add(field.id); }
   });
   return result;
 }
@@ -209,6 +237,8 @@ export interface NormalizeContext {
   defaultStage: string;
   /** Deal custom field definitions: columns mapped to `cf:<key>` are validated and stored in `customFields`. */
   customFieldDefs?: DealFieldDefinition[];
+  /** Pre-built `cf:<key>` -> definition map (build once per import with buildCustomFieldMap); derived from customFieldDefs when absent. */
+  customFieldMap?: Map<string, DealFieldDefinition>;
 }
 
 export const NEW_STAGE = '__new__';
@@ -283,15 +313,17 @@ export function normalizeRow(raw: string[], rowNumber: number, mapping: ColumnMa
     }
   }
 
-  // custom field columns
+  // custom field columns (definition resolved once per mapped column, not per row)
   const customFields: Record<string, CustomFieldValue> = {};
+  const customDefs = customMapFor(ctx);
   mapping.forEach((m, idx) => {
     if (typeof m !== 'string' || !m.startsWith('cf:')) return;
-    const def = importableCustomFields(ctx.customFieldDefs).find(d => `cf:${d.key}` === m);
+    const def = customDefs.get(m);
     const rawCell = (raw[idx] ?? '').trim();
     if (!def || rawCell === '') return;
     // spreadsheet text rarely matches option casing: resolve case-insensitively to the canonical option
-    const canon = (t: string) => def.options.find(o => o.toLowerCase() === t.toLowerCase()) ?? t;
+    const options = def.options ?? []; // legacy / localStorage definitions may lack options
+    const canon = (t: string) => options.find(o => o.toLowerCase() === t.toLowerCase()) ?? t;
     const input = def.type === 'multi_select' ? parseTags(rawCell).map(canon) : def.type === 'select' ? canon(rawCell) : rawCell;
     const r = validateCustomValue(def, input);
     if (!r.ok) errors.push(r.error.includes(def.label) ? r.error : `${def.label}: ${r.error}`);

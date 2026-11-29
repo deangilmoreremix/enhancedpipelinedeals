@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { supabase, isSupabaseConfigured } from '../services/supabaseService';
-import { RoleName, RlsMode, ROLE_NAMES, normalizeRole } from '../services/permissionService';
+import { RoleName, RlsMode, ROLE_NAMES, normalizeRole, parseStoredPermissions } from '../services/permissionService';
 
 /** Role/workspace/RLS-mode lookups are cached for 5 minutes. */
 export const PERMISSION_CACHE_MS = 5 * 60 * 1000;
@@ -11,6 +11,8 @@ interface PermissionState {
   role: RoleName | null;
   workspaceId: string | null;
   workspaceName: string | null;
+  /** roles.permissions of the resolved role (raw jsonb); null/empty = built-in defaults. Only ever narrows. */
+  permissions: unknown;
   rlsMode: RlsMode;
   isLoading: boolean;
   loadedAt: number;
@@ -27,10 +29,13 @@ const initial = {
   role: null as RoleName | null,
   workspaceId: null as string | null,
   workspaceName: null as string | null,
+  permissions: null as unknown,
   rlsMode: 'open' as RlsMode,
   isLoading: false,
   loadedAt: 0,
 };
+
+type RoleRel = { name?: string; permissions?: unknown };
 
 let authStarted = false;
 
@@ -50,7 +55,7 @@ export const usePermissionStore = create<PermissionState>((set, get) => ({
       supabase.auth.onAuthStateChange((_event: string, session: { user?: { id: string } } | null) => {
         const id = session?.user?.id ?? null;
         if (id === get().userId) return;
-        if (!id) get().reset(); else set({ userId: id, role: null, loadedAt: 0 });
+        if (!id) get().reset(); else set({ userId: id, role: null, permissions: null, loadedAt: 0 });
       });
     } catch { /* auth unavailable: stay open/anonymous */ }
   },
@@ -83,13 +88,14 @@ export const usePermissionStore = create<PermissionState>((set, get) => ({
 
     let role: RoleName = 'member'; // authenticated user without a role row
     let workspaceId: string | null = null;
+    let permissions: unknown = null;
     try {
       const { data } = await supabase
         .from('user_roles')
-        .select('workspace_id, expires_at, roles(name)')
+        .select('workspace_id, expires_at, roles(name, permissions)')
         .eq('user_id', userId);
       const now = Date.now();
-      const rows = ((data ?? []) as unknown as Array<{ workspace_id: string; expires_at?: string | null; roles?: { name?: string } | { name?: string }[] | null }>)
+      const rows = ((data ?? []) as unknown as Array<{ workspace_id: string; expires_at?: string | null; roles?: RoleRel | RoleRel[] | null }>)
         .filter(r => !r.expires_at || new Date(r.expires_at).getTime() > now);
       let best: { role: RoleName; ws: string } | null = null;
       for (const r of rows) {
@@ -98,7 +104,16 @@ export const usePermissionStore = create<PermissionState>((set, get) => ({
         const rn = normalizeRole(rel.name);
         if (!best || rank(rn) < rank(best.role)) best = { role: rn, ws: r.workspace_id };
       }
-      if (best) { role = best.role; workspaceId = best.ws; }
+      if (best) {
+        role = best.role; workspaceId = best.ws;
+        // role_has_permission() is true if ANY of the user's roles in the workspace permits the action: union the
+        // lists; a role with an empty / null list stands for its built-in defaults, so any such role means "no narrowing".
+        const lists = rows.filter(r => r.workspace_id === best!.ws).map(r => {
+          const rel = Array.isArray(r.roles) ? r.roles[0] : r.roles;
+          return rel?.name ? parseStoredPermissions(rel.permissions) : null;
+        }).filter((l): l is string[] => l !== null);
+        permissions = lists.length && lists.every(l => l.length > 0) ? [...new Set(lists.flat())] : null;
+      }
       else if (rows[0]) workspaceId = rows[0].workspace_id;
     } catch { /* keep member fallback */ }
 
@@ -112,7 +127,7 @@ export const usePermissionStore = create<PermissionState>((set, get) => ({
 
     // Only apply if the user didn't change while we were loading
     if (get().userId === userId) {
-      set({ role, workspaceId, workspaceName, rlsMode, isLoading: false, loadedAt: Date.now() });
+      set({ role, permissions, workspaceId, workspaceName, rlsMode, isLoading: false, loadedAt: Date.now() });
     }
   },
 

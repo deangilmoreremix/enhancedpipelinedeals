@@ -2,6 +2,7 @@ import { describe, it, expect } from '@jest/globals';
 import {
   can, canAll, describeMatrix, isOwnRecord, normalizeRole, PERMISSION_ACTIONS, ROLE_NAMES,
   type PermissionAction, type PermissionContext, type RoleName,
+  roleCapability, parseStoredPermissions,
 } from '../services/permissionService';
 
 const ME = 'user-me';
@@ -103,5 +104,42 @@ describe('permissionService matrix', () => {
     const matrix = describeMatrix();
     expect(matrix.map(r => r.role)).toEqual(['admin', 'manager', 'member', 'viewer']);
     expect(matrix.find(r => r.role === 'member')!.caps.edit).toBe('own');
+  });
+});
+
+describe('roles.permissions only narrows the built-in matrix (mirrors role_has_permission)', () => {
+  it('null / empty / unusable lists mean the built-in defaults', () => {
+    for (const p of [undefined, null, [], {}, 'x', 5, { edit: false }]) {
+      expect(roleCapability('member', 'edit', p)).toBe('own');
+      expect(roleCapability('viewer', 'edit', p)).toBe(false);
+    }
+  });
+  it('a non-empty list allows only the names it lists', () => {
+    expect(roleCapability('member', 'view', ['view', 'create'])).toBe(true);
+    expect(roleCapability('member', 'create', ['view', 'create'])).toBe(true);
+    expect(roleCapability('member', 'edit', ['view', 'create'])).toBe(false);
+    expect(roleCapability('member', 'edit', ['edit'])).toBe('own'); // ownership rule is kept
+    expect(roleCapability('manager', 'delete', ['view'])).toBe(false);
+  });
+  it('never widens beyond the built-in role rules', () => {
+    expect(roleCapability('viewer', 'delete', ['delete', 'view'])).toBe(false);
+    expect(roleCapability('member', 'manage_stages', ['manage_stages'])).toBe(false);
+    expect(roleCapability('manager', 'manage_roles', ['manage_roles'])).toBe(false);
+  });
+  it('admin is fixed', () => {
+    expect(roleCapability('admin', 'manage_roles', ['view'])).toBe(true);
+  });
+  it("accepts '-' / '_' spellings, case and object form; unknown names just don't grant", () => {
+    expect(parseStoredPermissions(['Manage-Views', ' EDIT '])).toEqual(['manage_views', 'edit']);
+    expect(roleCapability('member', 'manage_views', ['manage-views'])).toBe(true);
+    expect(parseStoredPermissions({ edit: true, view: false, 'manage-views': true })).toEqual(['edit', 'manage_views']);
+    expect(roleCapability('member', 'edit', ['legacy_thing'])).toBe(false);
+    expect(roleCapability('member', 'view', ['legacy_thing'])).toBe(false);
+  });
+  it('can() honours the user permissions in workspace mode only', () => {
+    const user = { id: 'u', role: 'member' as const, permissions: ['view'] };
+    expect(can({ demo: false, rlsMode: 'workspace', user }, 'create', 'deal').allowed).toBe(false);
+    expect(can({ demo: false, rlsMode: 'workspace', user }, 'view', 'deal').allowed).toBe(true);
+    expect(can({ demo: false, rlsMode: 'open', user }, 'create', 'deal').allowed).toBe(true);
   });
 });

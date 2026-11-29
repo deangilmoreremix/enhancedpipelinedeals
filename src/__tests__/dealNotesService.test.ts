@@ -82,6 +82,39 @@ describe('dealNotesService (supabase)', () => {
     expect(up).toEqual([{ note_id: 'n1', mentioned_user_id: USER2, created_by: 'user-1' }]);
   });
 
+
+  it('persists mentions remotely for a note linked only to a contact (no primary deal)', async () => {
+    mockResults.notes = { data: row({ deal_id: null, contact_id: CONTACT }), error: null };
+    mockResults.note_mentions = { data: [], error: null };
+    const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'mention', attrs: { id: USER2, label: 'Sam' } }] }] };
+    const n = await createNote(DEAL, { body, bodyText: '@Sam', targets: [{ type: 'contact', id: CONTACT }] });
+    expect(n.dealId).toBeNull();
+    const up = ops('note_mentions').find(([o]) => o === 'upsert')![1][0] as any[];
+    expect(up).toEqual([{ note_id: 'n1', mentioned_user_id: USER2, created_by: 'user-1' }]);
+  });
+
+  it('persists mentions remotely when updating a note that has no deal link', async () => {
+    mockResults.notes = { data: [row({ deal_id: null, contact_id: CONTACT })], error: null };
+    mockResults.note_mentions = { data: [], error: null };
+    const body = { type: 'doc', content: [{ type: 'mention', attrs: { id: USER2, label: 'Sam' } }] };
+    await updateNote(DEAL, 'n1', { body, bodyText: '@Sam' });
+    expect(hasOp('note_mentions', 'upsert')).toBe(true);
+  });
+
+  it('keeps the core update when note_targets is missing on update', async () => {
+    mockResults.notes = { data: [row()], error: null };
+    mockResults.note_targets = { data: null, error: { code: '42P01', message: 'relation "note_targets" does not exist' } };
+    const n = await updateNote(DEAL, 'n1', { targets: [{ type: 'contact', id: CONTACT }] });
+    expect(n.targets).toEqual([{ type: 'contact', id: CONTACT }]);
+    expect(ops('notes').find(([o]) => o === 'update')![1][0]).toMatchObject({ contact_id: CONTACT });
+  });
+
+  it('still surfaces other note_targets errors on update', async () => {
+    mockResults.notes = { data: [row()], error: null };
+    mockResults.note_targets = { data: null, error: new Error('boom') };
+    await expect(updateNote(DEAL, 'n1', { targets: [{ type: 'contact', id: CONTACT }] })).rejects.toThrow('boom');
+  });
+
   it('toasts (but still returns the note) when saving mentions fails', async () => {
     mockResults.notes = { data: row(), error: null };
     mockResults.note_mentions = { data: [], error: { message: 'boom' } };

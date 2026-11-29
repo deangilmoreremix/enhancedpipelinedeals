@@ -6,7 +6,7 @@ const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString();
 const H = 3_600_000, D = 86_400_000;
 
 const wfMain = () => ({
-  id: 'w1', name: 'Main flow', is_active: true, settings: { isActive: true },
+  id: 'w1', name: 'Main flow', is_active: true, created_by: 'user-a', settings: { isActive: true },
   triggers: [{ id: 't1', type: 'stage_changed', isActive: true, config: { recordType: 'deal', fromStage: 'qualification', toStage: 'proposal' }, conditions: [{ field: 'value', operator: 'greater_than', value: 1000 }] }],
   stages: [
     { id: 's0', type: 'trigger', connections: ['sc'] },
@@ -31,11 +31,12 @@ export default async function ({ t, openai, supa, loadFunction }) {
   const sla = await loadFunction('scheduled-sla');
   const run = (name) => name;
 
-  const seedDeal = (o = {}) => ({ id: 'd1', title: 'Big deal', value: 5000, stage: 'proposal', contact_id: 'c1', priority: 'high', ...o });
+  const seedDeal = (o = {}) => ({ id: 'd1', title: 'Big deal', value: 5000, stage: 'proposal', contact_id: 'c1', priority: 'high', workspace_id: 'ws-1', ...o });
   const baseSeed = (extra = {}) => ({
     deals: [seedDeal()],
     contacts: [{ id: 'c1', name: 'Grace', email: 'grace@navy.example' }],
     deal_workflows: [wfMain()],
+    user_roles: [{ user_id: 'user-a', role_id: 'r-admin', workspace_id: 'ws-1', assigned_at: iso(1000), expires_at: null }],
     pipeline_stages: [{ key: 'closed-won', is_won: true }, { key: 'closed-lost', is_lost: true }],
     ...extra,
   });
@@ -163,7 +164,7 @@ export default async function ({ t, openai, supa, loadFunction }) {
     assert.equal(byStep.sa.output.text, 'AI SUMMARY');
     // side effects
     const task = supa.table('tasks')[0];
-    assert.equal(task.title, 'Follow up Big deal'); assert.equal(task.deal_id, 'd1'); assert.equal(task.status, 'open');
+    assert.equal(task.title, 'Follow up Big deal'); assert.equal(task.deal_id, 'd1'); assert.equal(task.status, 'todo', "tasks.status CHECK is todo|in_progress|done");
     assert.ok(Math.abs(new Date(task.due_date) - (Date.now() + 2 * D)) < 60_000, 'dueInDays=2');
     assert.equal(supa.table('deals')[0].stage, 'negotiation');
     const msg = supa.table('outbound_messages')[0];
@@ -325,6 +326,42 @@ export default async function ({ t, openai, supa, loadFunction }) {
     assert.match(j.executionId, /^manual:w1:d1:\d+$/);
     const row = execs().find((x) => x.id === j.executionId);
     assert.ok(row); assert.equal(row.record_id, 'd1'); assert.equal(row.trigger_type, 'manual');
+  });
+  await t('workflow-run-now manual: a deal of ANOTHER workspace (or invisible to the caller) answers the same generic 422 as a missing deal; nothing runs, no execution row; deal row never copied wholesale into inputData', async () => {
+    supa.reset(baseSeed({ deals: [seedDeal(), seedDeal({ id: 'd-foreign', title: 'Secret', workspace_id: 'ws-2', notes: 'TOPSECRET', custom_fields: { k: 'v' } }), seedDeal({ id: 'd-nows', title: 'Loose', workspace_id: null })] }));
+    const miss = await asAdmin({ body: { action: 'manual', workflowId: 'w1', dealId: 'nope' } });
+    const missBody = await miss.text();
+    assert.equal(miss.status, 422);
+    for (const dealId of ['d-foreign', 'd-nows']) {
+      const r = await asAdmin({ body: { action: 'manual', workflowId: 'w1', dealId } });
+      assert.equal(r.status, 422, dealId); assert.equal(await r.text(), missBody, `${dealId}: indistinguishable from a missing deal`);
+    }
+    // the SERVICE-role path (no caller RLS) is still pinned to the workflow's workspace by the runner itself
+    const svc = await callV2(runNow, { token: 'service-role-key', body: { action: 'manual', workflowId: 'w1', dealId: 'd-foreign' } });
+    assert.equal(svc.status, 422); assert.equal(await svc.text(), missBody);
+    // admin of the OTHER workspace cannot run ws-1's workflow on their own deal either (workflow invisible -> 422)
+    const other = await callV2(runNow, { token: 'admin2-jwt', body: { action: 'manual', workflowId: 'w1', dealId: 'd1' } });
+    assert.equal(other.status, 422);
+    assert.equal(execs().filter((x) => x.trigger_type === 'manual').length, 0, 'no execution recorded');
+    assert.equal(supa.table('notifications').length, 0, 'no step ran');
+    // happy path: only the documented template fields + record at the top level
+    const ok = await asAdmin({ body: { action: 'manual', workflowId: 'w1', dealId: 'd1' } });
+    assert.equal(ok.status, 200);
+    const input = execs().find((x) => x.trigger_type === 'manual').context.inputData;
+    assert.equal(input.title, 'Big deal'); assert.equal(input.record.id, 'd1'); assert.equal(input.eventType, 'manual');
+    for (const k of ['workspace_id', 'custom_fields', 'created_by', 'tsv', 'attachments']) assert.ok(!(k in input), `${k} must not be spread to the top level`);
+  });
+  await t('workflow-run-now manual: single-tenant open mode (explicit rls_mode=open): an unscoped workflow may run on an unscoped deal; any other mode / missing flag / read failure fails closed', async () => {
+    const seedLoose = (extra = {}) => baseSeed({ deals: [seedDeal({ workspace_id: null })], deal_workflows: [{ ...wfMain(), created_by: 'nobody' }], ...extra });
+    supa.reset(seedLoose());
+    assert.equal((await asAdmin({ body: { action: 'manual', workflowId: 'w1', dealId: 'd1' } })).status, 422, 'no flag row -> closed');
+    supa.reset(seedLoose({ app_settings: [{ id: 'a1', user_id: null, setting_key: 'rls_mode', setting_value: 'workspace', updated_at: iso(1) }] }));
+    assert.equal((await asAdmin({ body: { action: 'manual', workflowId: 'w1', dealId: 'd1' } })).status, 422, 'workspace mode -> closed');
+    supa.reset(seedLoose({ app_settings: [{ id: 'a1', user_id: null, setting_key: 'rls_mode', setting_value: 'open', updated_at: iso(1) }] }));
+    assert.equal((await asAdmin({ body: { action: 'manual', workflowId: 'w1', dealId: 'd1' } })).status, 200, 'explicit open -> single tenant');
+    supa.reset(seedLoose({ app_settings: [{ id: 'a1', user_id: null, setting_key: 'rls_mode', setting_value: 'open', updated_at: iso(1) }] }));
+    supa.failNext('GET', '/rest/v1/app_settings', 500);
+    assert.equal((await asAdmin({ body: { action: 'manual', workflowId: 'w1', dealId: 'd1' } })).status, 422, 'unreadable flag -> closed');
   });
   await t('workflow-run-now role gate: member / viewer -> 403; anon key -> 401 (or 403 when anon is allowed); manager / admin / service key -> 200; nothing executes for rejected callers', async () => {
     supa.reset(baseSeed({ workflow_events: [event()] }));

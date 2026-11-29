@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CustomFieldEntityType, CustomFieldValue } from '../../../types/customFields';
 import { recordCustomValues, saveRecordValues } from '../../../services/customFieldService';
+
+/** JSON with object keys sorted at every level, so equal content gives an equal string whatever the key order. */
+export function stableStringify(v: unknown): string {
+  const norm = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(norm);
+    if (x && typeof x === 'object') {
+      return Object.fromEntries(Object.keys(x as object).sort().map(k => [k, norm((x as Record<string, unknown>)[k])]));
+    }
+    return x;
+  };
+  return JSON.stringify(norm(v) ?? null);
+}
 
 type RecordLike = { customFields?: unknown; custom_fields?: unknown } | null | undefined;
 
@@ -19,7 +31,9 @@ export function useRecordCustomValues(
   const persisted = useRef(onPersisted);
   persisted.current = onPersisted;
   // compare by content: callers may hand over a fresh (equal) object on every render
-  const signature = JSON.stringify(record?.customFields ?? record?.custom_fields ?? null);
+  // (key-sorted, and only recomputed when the incoming object changes)
+  const incoming = record?.customFields ?? record?.custom_fields ?? null;
+  const signature = useMemo(() => stableStringify(incoming), [incoming]);
 
   useEffect(() => { setValues(recordCustomValues(entityType, id, record)); },
     // eslint-disable-next-line react-hooks/exhaustive-deps

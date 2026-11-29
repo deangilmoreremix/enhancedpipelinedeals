@@ -668,6 +668,18 @@
                 "security_definer": true
             }
         ],
+        "user_current_workspace": [
+            {
+                "args": "p_uid uuid",
+                "execute": [
+                    "service_role"
+                ],
+                "returns": "uuid",
+                "identity": "p_uid uuid",
+                "volatility": "s",
+                "security_definer": true
+            }
+        ],
         "deal_emit_workflow_event": [
             {
                 "args": "",

@@ -71,7 +71,8 @@ export function useTasksData() {
   }, [perms]);
   const canDelete = useCallback((t: DealTask) => {
     const deal = t.dealId ? useDealStore.getState().deals[t.dealId] : undefined;
-    return perms.allowed('delete', 'task', taskRecord(t)) || (!!deal && perms.allowed('delete', 'task', deal));
+    // The tasks DELETE policy allows the creator (user_id), an authorised deal editor or an admin, not the assignee.
+    return perms.allowed('delete', 'task', { createdBy: t.userId ?? null }) || (!!deal && perms.allowed('delete', 'task', deal));
   }, [perms]);
 
   /** Optimistic edit; rolls back and toasts when the write fails (RLS zero-row updates throw in the service). */

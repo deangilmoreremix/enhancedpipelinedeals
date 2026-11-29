@@ -41,5 +41,7 @@ describe('tasks: creator can edit and delete a standalone task', () => {
     expect(result.current.canEdit(get('other'))).toBe(false);
     expect(result.current.canDelete(get('other'))).toBe(false);
     expect(result.current.canEdit(get('assigned'))).toBe(true);
+    // the DELETE policy allows the creator, a deal editor or an admin, not the assignee: do not offer Delete to the assignee
+    expect(result.current.canDelete(get('assigned'))).toBe(false);
   });
 });

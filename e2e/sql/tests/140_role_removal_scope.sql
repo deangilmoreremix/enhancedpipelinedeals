@@ -26,4 +26,20 @@ select e2e.passes('ws1 admin removing ws2 user shared role is a no-op, not an er
 reset role;
 select e2e.eq('ws1 assignment removed', (select count(*) from public.user_roles where user_id = :'c1' and role_id = :'shared'), 0::bigint);
 select e2e.eq('ws2 user keeps the shared role (other workspace untouched)', (select count(*) from public.user_roles where user_id = :'bn' and role_id = :'shared' and workspace_id = :'ws2'), 1::bigint);
+
+-- workflow scope uses the owner's CURRENT workspace: an expired membership in ws1 must not make a ws2 workflow reachable from ws1
+\set o1 '00000000-0000-0000-0000-000000140d01'
+\set wf '00000000-0000-0000-0000-000000140e01'
+insert into auth.users(id, email) values (:'o1', 'o1-140@t.io');
+insert into public.user_roles(user_id, role_id, workspace_id, expires_at)
+select :'o1', r.id, :'ws1', now() - interval '1 day' from public.roles r where lower(r.name)='admin' and r.workspace_id = :'ws1' limit 1;
+insert into public.user_roles(user_id, role_id, workspace_id)
+select :'o1', r.id, :'ws2' from public.roles r where lower(r.name)='admin' and r.workspace_id = :'ws2' limit 1;
+insert into public.deal_workflows(id, name, stages, created_by) values (:'wf', 'wf-140', '[]'::jsonb, :'o1');
+select e2e.as_user('authenticated', :'a1') \g /dev/null
+select e2e.raises('ws1 admin cannot publish a workflow whose owner only has an EXPIRED ws1 role', format($$select public.publish_workflow_version(%L)$$, :'wf'), 'P0002');
+reset role;
+select e2e.as_user('authenticated', :'b1') \g /dev/null
+select e2e.passes('ws2 admin can publish it (owner currently in ws2)', format($$select public.publish_workflow_version(%L)$$, :'wf'));
+reset role;
 rollback;

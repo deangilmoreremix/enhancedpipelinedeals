@@ -178,6 +178,7 @@ export const DealAIToolkit: React.FC<{ dealId: string; contactId?: string | null
       </Card>
 
       <Card title="Sales coach" hint="Advice, talk tracks and objection responses for this deal" loading={coach.loading} error={coach.error} hasResult={!!co} onRun={() => void coach.start()}>
+        {co && !co.summary && !co.advice?.length && !co.talkTracks?.length && !co.objections?.length && <p>The AI returned no coaching for this deal.</p>}
         {co && (<>
           {co.summary && <p>{co.summary}</p>}
           <Bullets title="Advice" items={co.advice} />

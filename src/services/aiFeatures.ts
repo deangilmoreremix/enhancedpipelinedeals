@@ -30,6 +30,10 @@ async function structured<T>(task: string, input: string, ref: RecordRef = {}, e
   return res.data;
 }
 
+const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const num = (v: unknown, d = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
+
 // ---- result types (mirror the schemas in ai-gateway.ts) ---------------------------------------------------------------
 
 export interface ContactAnalysis { summary: string; score: number; next_action: string; risks: string[] }
@@ -93,6 +97,16 @@ export interface AgentReply {
   confidence: number;
 }
 
+function normalizePlan(d: AutomationPlan): AutomationPlan {
+  return {
+    name: str(d.name, 'Automation plan'),
+    description: str(d.description),
+    trigger: str(d.trigger),
+    action: str(d.action),
+    steps: arr<AutomationPlan['steps'][number]>(d.steps).map((x) => ({ ...x, type: x.type ?? 'task', name: str(x.name), details: str(x.details), waitDays: num(x.waitDays) })),
+  };
+}
+
 // ---- general chat -----------------------------------------------------------------------------------------------------
 
 export const chat = (messages: Array<{ role: string; content: string }>, opts: { tier?: 'fast' | 'default' | 'deep'; signal?: AbortSignal } = {}) =>
@@ -104,10 +118,10 @@ export const analyzeContact = (ref: RecordRef) => structured<ContactAnalysis>('c
 
 /** Lead qualification. `mode` picks the rubric: SQL (sales-ready), PQL (product-qualified) or MQL (marketing-qualified). */
 export const scoreLead = (ref: RecordRef, mode: 'SQL' | 'PQL' | 'MQL' = 'SQL') =>
-  structured<LeadScore>('lead_score', `Qualification mode: ${mode}. Score this lead.`, ref);
+  structured<LeadScore>('lead_score', `Qualification mode: ${mode}. Score this lead.`, ref).then((d) => ({ ...d, score: num(d.score), reasons: arr<string>(d.reasons), next_steps: arr<string>(d.next_steps) }));
 
 export const contactAutomation = (ref: RecordRef) =>
-  structured<AutomationPlan>('contact_automation', 'Design a lead-nurturing sequence for this contact. Respond as JSON.', ref);
+  structured<AutomationPlan>('contact_automation', 'Design a lead-nurturing sequence for this contact. Respond as JSON.', ref).then(normalizePlan);
 
 /** Public, professional enrichment with web search; returns citations. */
 export const enrichContactPublic = (ref: RecordRef) => callAI('contact_public_enrichment', { input: 'Research this person.', ...ids(ref) });
@@ -137,23 +151,46 @@ export const summarizeEmail = (subject: string, from: string, body: string) =>
 // ---- deals ------------------------------------------------------------------------------------------------------------
 
 export const assessDealRisk = (ref: RecordRef) => structured<DealRisk>('deal_risk', 'Assess the risk of this deal.', ref);
-export const suggestGoals = (ref: RecordRef) => structured<DealGoals>('deal_goals', 'Propose goals for this record. Respond as JSON.', ref);
+export const suggestGoals = (ref: RecordRef) =>
+  structured<DealGoals>('deal_goals', 'Propose goals for this record. Respond as JSON.', ref).then((d) => ({ goals: arr<DealGoals['goals'][number]>(d.goals) }));
 export const predictDeal = (ref: RecordRef, horizon: '1week' | '1month' | '3months' = '1month') =>
-  structured<DealPrediction>('deal_predict', `Time horizon: ${horizon}. Include confidence and the key factors.`, ref);
+  structured<DealPrediction>('deal_predict', `Time horizon: ${horizon}. Include confidence and the key factors.`, ref).then((d) => ({
+    ...d,
+    win_probability: Math.max(0, Math.min(100, num(d.win_probability))),
+    confidence: num(d.confidence),
+    factors: arr<DealPrediction['factors'][number]>(d.factors),
+    reasoning: str(d.reasoning),
+  }));
 export const planDealStrategy = (
   ref: RecordRef,
   opts: { stage?: string; timeConstraint?: 'urgent' | 'normal' | 'flexible'; riskTolerance?: 'low' | 'medium' | 'high' } = {},
 ) =>
-  structured<DealStrategy>('deal_strategy', `Current stage: ${opts.stage || 'unspecified'}. Time constraint: ${opts.timeConstraint || 'normal'}. Risk tolerance: ${opts.riskTolerance || 'medium'}.`, ref);
+  structured<DealStrategy>('deal_strategy', `Current stage: ${opts.stage || 'unspecified'}. Time constraint: ${opts.timeConstraint || 'normal'}. Risk tolerance: ${opts.riskTolerance || 'medium'}.`, ref).then((d) => ({
+    ...d,
+    summary: str(d.summary),
+    steps: arr<DealStrategy['steps'][number]>(d.steps).map((x, i) => ({ ...x, priority: num(x.priority, i + 1) })),
+    risks: arr<DealStrategy['risks'][number]>(d.risks),
+  }));
 export const generateCallScript = (
   ref: RecordRef,
   opts: { purpose?: string; length?: 'brief' | 'normal' | 'detailed'; objections?: boolean } = {},
 ) =>
-  structured<CallScript>('call_script', `Purpose: ${opts.purpose || 'followup'}. Length: ${opts.length || 'normal'}. Include objection handling: ${opts.objections !== false}.`, ref);
+  structured<CallScript>('call_script', `Purpose: ${opts.purpose || 'followup'}. Length: ${opts.length || 'normal'}. Include objection handling: ${opts.objections !== false}.`, ref).then((d) => ({
+    opening: str(d.opening),
+    discovery_questions: arr<string>(d.discovery_questions),
+    talking_points: arr<string>(d.talking_points),
+    objection_handling: arr<CallScript['objection_handling'][number]>(d.objection_handling),
+    closing: str(d.closing),
+  }));
 export const dealAutomation = (ref: RecordRef) =>
-  structured<AutomationPlan>('deal_automation', 'Design an automation sequence that progresses this deal. Respond as JSON.', ref);
+  structured<AutomationPlan>('deal_automation', 'Design an automation sequence that progresses this deal. Respond as JSON.', ref).then(normalizePlan);
 export const salesCoach = (ref: RecordRef, question?: string) =>
-  structured<SalesCoaching>('sales_coach', `${question || 'Coach me on how to win this deal.'} Respond as JSON.`, ref);
+  structured<SalesCoaching>('sales_coach', `${question || 'Coach me on how to win this deal.'} Respond as JSON.`, ref).then((d) => ({
+    summary: str(d.summary),
+    advice: arr<string>(d.advice),
+    talkTracks: arr<string>(d.talkTracks),
+    objections: arr<NonNullable<SalesCoaching['objections']>[number]>(d.objections),
+  }));
 export const buildPlaybooks = (ref: RecordRef) => structured<Playbooks>('playbooks', 'Build playbooks for this record. Respond as JSON.', ref);
 export const writeVideoScript = (ref: RecordRef) => structured<VideoScript>('video_script', 'Write the personalized video script.', ref);
 

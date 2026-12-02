@@ -96,18 +96,50 @@ export const TASKS: Record<string, TaskDef> = {
   },
   deal_automation: {
     tier: 'default',
-    jsonObject: true,
     system: `${BASE} Design one automation sequence that progresses the deal. Return a single JSON object: {"name": string, "description": string, "trigger": string, "action": string, "steps": [{"type": "email"|"call"|"task"|"linkedin"|"wait", "name": string, "details": string, "waitDays": number}]}. Keep 5-7 concrete steps.`,
+    schema: {
+      name: 'automation_plan',
+      schema: obj({
+        name: str,
+        description: str,
+        trigger: str,
+        action: str,
+        steps: {
+          type: 'array',
+          items: obj({ type: { type: 'string', enum: ['email', 'call', 'task', 'linkedin', 'wait'] }, name: str, details: str, waitDays: num }),
+        },
+      }),
+    },
   },
   contact_automation: {
     tier: 'default',
-    jsonObject: true,
     system: `${BASE} Design one lead-nurturing automation sequence for the contact. Return a single JSON object: {"name": string, "description": string, "trigger": string, "action": string, "steps": [{"type": "email"|"call"|"task"|"linkedin"|"wait", "name": string, "details": string, "waitDays": number}]}. Keep 5-7 concrete steps.`,
+    schema: {
+      name: 'automation_plan',
+      schema: obj({
+        name: str,
+        description: str,
+        trigger: str,
+        action: str,
+        steps: {
+          type: 'array',
+          items: obj({ type: { type: 'string', enum: ['email', 'call', 'task', 'linkedin', 'wait'] }, name: str, details: str, waitDays: num }),
+        },
+      }),
+    },
   },
   sales_coach: {
     tier: 'default',
-    jsonObject: true,
     system: `${BASE} Act as a sales coach. Return JSON with: advice[], talkTracks[], objections[{objection,response}], summary.`,
+    schema: {
+      name: 'sales_coaching',
+      schema: obj({
+        advice: strArr,
+        talkTracks: strArr,
+        objections: { type: 'array', items: obj({ objection: str, response: str }) },
+        summary: str,
+      }),
+    },
   },
   contact_public_enrichment: {
     tier: 'default',
@@ -176,8 +208,16 @@ confidence is 0-100 for identity match + data reliability.`,
   },
   playbooks: {
     tier: 'default',
-    jsonObject: true,
     system: `${BASE} Build sales playbooks for this contact/deal. Return a single JSON object: {"top_scripts": [{"title","script"}], "objections": [{"objection","response"}], "followups": [{"step","timing","message"}], "summary": string}.`,
+    schema: {
+      name: 'playbooks',
+      schema: obj({
+        top_scripts: { type: 'array', items: obj({ title: str, script: str }) },
+        objections: { type: 'array', items: obj({ objection: str, response: str }) },
+        followups: { type: 'array', items: obj({ step: str, timing: str, message: str }) },
+        summary: str,
+      }),
+    },
   },
   video_script: {
     tier: 'default',

@@ -9,6 +9,9 @@ import WinProbabilityCalculator from '../deals/WinProbabilityCalculator';
 import DealTimeline from '../deals/DealTimeline';
 import DealTemplates from '../deals/DealTemplates';
 import { pushToast } from '../../store/dealRecordStore';
+import * as aiFeatures from '../../services/aiFeatures';
+import { aiErrorMessage, dealSnapshot } from '../../services/dealAssistantService';
+import type { ProbabilityFactor } from '../../types';
 
 interface DealManagementPanelProps {
   deal: Deal;
@@ -60,13 +63,35 @@ const DealManagementPanel: React.FC<DealManagementPanelProps> = ({
     }
   };
 
+  // Refresh asks the Responses-backed deal_predict task; if that is unavailable the rule-based score is stored instead.
   const handleProbabilityRefresh = async () => {
     try {
-      await onUpdate(deal.id, {
-        winProbability: DealProbabilityService.calculateWinProbability(deal),
-        probabilityFactors: DealProbabilityService.analyzeProbabilityFactors(deal)
-      });
-      pushToast('success', 'Win probability recalculated');
+      let updates: Partial<Deal>;
+      let source = 'AI';
+      try {
+        const p = await aiFeatures.predictDeal({ dealId: deal.id, record: dealSnapshot(deal) });
+        const impactOf = { positive: 40, negative: -40, neutral: 0 } as const;
+        const factors: ProbabilityFactor[] = p.factors.map((f, i) => ({
+          id: `ai-${i}`,
+          name: f.factor,
+          category: 'internal',
+          impact: impactOf[f.impact] ?? 0,
+          confidence: Math.round(p.confidence),
+          description: f.evidence,
+          data: { source: 'deal_predict' },
+          timestamp: new Date(),
+        }));
+        updates = { winProbability: Math.round(p.win_probability), probabilityFactors: factors };
+      } catch (aiError) {
+        source = 'rules';
+        pushToast('error', `AI prediction unavailable (${aiErrorMessage(aiError)}); using rule-based score`);
+        updates = {
+          winProbability: DealProbabilityService.calculateWinProbability(deal),
+          probabilityFactors: DealProbabilityService.analyzeProbabilityFactors(deal),
+        };
+      }
+      await onUpdate(deal.id, updates);
+      pushToast('success', source === 'AI' ? 'Win probability updated by AI' : 'Win probability recalculated');
     } catch (error) {
       pushToast('error', error instanceof Error ? `Could not refresh win probability: ${error.message}` : 'Could not refresh win probability');
     }

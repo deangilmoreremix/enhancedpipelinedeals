@@ -30,12 +30,16 @@ export default async function ({ t, openai, supa, loadFunction }) {
     const { frames, text } = await readSSE(r);
     assert.ok(text.split('\n\n').filter(Boolean).every((b) => b.startsWith('data: ')), 'every block is a data: frame');
     assert.equal(frames.at(-1), '[DONE]');
-    const deltas = frames.filter((f) => f !== '[DONE]');
+    const all = frames.filter((f) => f !== '[DONE]');
+    const deltas = all.filter((f) => 'delta' in f);
     assert.ok(deltas.length >= 2, 'multiple delta frames (not buffered into one)');
     assert.ok(deltas.every((f) => typeof f.delta === 'string'));
+    // the last data frame before [DONE] is the completion summary (response id, model, usage)
+    const done = all.at(-1);
+    assert.ok(done && done.done && typeof done.done.model === 'string', 'a done frame with the model precedes [DONE]');
     assert.equal(deltas.map((f) => f.delta).join(''), 'Hello streaming world');
     const b = lastResp();
-    assert.equal(b.stream, true); assert.equal(b.instructions, 'be brief'); assert.equal(b.input, 'hi');
+    assert.equal(b.stream, true); assert.ok(b.instructions.endsWith('be brief'), 'caller instructions are appended after the task system prompt'); assert.match(b.instructions, /SmartCRM/); assert.equal(b.input, 'hi');
     assert.equal(b.model, 'gpt-6.1-sol'); assert.equal(b.max_output_tokens, 2000);
   });
   await t('ai-stream messages[] -> input items; tier/effort/maxOutputTokens honoured', async () => {

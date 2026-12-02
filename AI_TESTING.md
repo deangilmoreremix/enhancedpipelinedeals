@@ -6,7 +6,7 @@ All AI runs server-side on the OpenAI **Responses API** (`netlify/functions/_ope
 |---|---|---|
 | `npm test` | no | unit tests (mocked OpenAI): request shapes, streaming events, every feature -> task mapping, toolkit UI |
 | `npm run test:ai -- --offline` | no | every gateway task, tool round trip and streaming against a strict local Responses API stand-in (`scripts/mock-openai.mjs`) |
-| `npm run test:ai:e2e` | no | starts the local AI server + the app, runs the offline smoke and drives the real UI in Chromium (deal AI Toolkit, contact toolkit, embedded agent chat, streaming over CORS) |
+| `npm run test:ai:e2e` | no | starts the local AI server + the app, runs the offline smoke and drives the real UI in Chromium (deal AI Toolkit, contact toolkit, embedded agent chat, streaming over CORS, Settings > AI, Views AI insights + export, deal Management AI refresh, calendar AI prep and email thread summary; the last two run against a Playwright-mocked Supabase) |
 | `OPENAI_API_KEY=... npm run test:ai` | **yes** | the same task/tool/streaming checks against live OpenAI: real model ids, schema validity, web-search citations |
 | `OPENAI_API_KEY=... npm run test:ai:e2e` | **yes** | the browser checks against live OpenAI (`dev-ai-server` uses the real API when a key is set) |
 

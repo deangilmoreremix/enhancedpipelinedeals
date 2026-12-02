@@ -337,3 +337,24 @@ describe('side panel', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/deals/d1');
   });
 });
+
+describe('deal detail reducer: RESET_STATE', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { dealDetailReducer, dealDetailActions, initialDealDetailState } = require('../components/DealDetailView/reducer');
+  const deal: any = { id: 'd1', title: 'A' };
+
+  it('keeps the active tab when the same deal refreshes', () => {
+    let st = initialDealDetailState(deal);
+    st = dealDetailReducer(st, dealDetailActions.setActiveTab('management'));
+    st = dealDetailReducer(st, dealDetailActions.resetState({ ...deal, title: 'B' }));
+    expect(st.activeTab).toBe('management');
+    expect(st.editedDeal.title).toBe('B');
+  });
+
+  it('goes back to overview when a different deal opens', () => {
+    let st = initialDealDetailState(deal);
+    st = dealDetailReducer(st, dealDetailActions.setActiveTab('management'));
+    st = dealDetailReducer(st, dealDetailActions.resetState({ id: 'd2', title: 'C' } as any));
+    expect(st.activeTab).toBe('overview');
+  });
+});

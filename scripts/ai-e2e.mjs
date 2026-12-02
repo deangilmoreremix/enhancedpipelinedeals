@@ -2,7 +2,7 @@
 /**
  * One-command AI end-to-end check (no API key needed):
  *   starts the local AI server (mock OpenAI unless OPENAI_API_KEY is set) + the Vite dev app,
- *   runs the offline smoke test and the three browser checks, then shuts everything down.
+ *   runs the offline smoke test and the browser checks, then shuts everything down.
  *   npm run test:ai:e2e
  */
 import { spawn } from 'node:child_process';
@@ -41,17 +41,27 @@ try {
     VITE_AI_GATEWAY_URL: 'http://127.0.0.1:8888/.netlify/functions/ai-gateway',
     VITE_AI_STREAM_URL: 'http://127.0.0.1:8888/api/ai/stream',
   });
+  // Second app instance with a (fake) Supabase URL so the signed-in calendar/email pages render; the browser script answers its REST calls itself.
+  start('npx', ['vite', '--port', '5174', '--host', '127.0.0.1'], {
+    VITE_SUPABASE_URL: 'http://127.0.0.1:54321',
+    VITE_SUPABASE_ANON_KEY: 'e2e-anon',
+    VITE_AI_GATEWAY_URL: 'http://127.0.0.1:8888/.netlify/functions/ai-gateway',
+    VITE_AI_STREAM_URL: 'http://127.0.0.1:8888/api/ai/stream',
+  });
   await until(async () => (await fetch('http://127.0.0.1:8888/x', { method: 'OPTIONS' })).status === 204, 'AI server');
   await until(up('http://127.0.0.1:5173/'), 'Vite dev server');
+  await until(up('http://127.0.0.1:5174/'), 'Vite dev server (Supabase-mocked)');
   const steps = [
     ['offline smoke (all gateway tasks, tools, streaming)', ['node', 'scripts/ai-smoke.mjs', '--offline']],
     ['browser: deal AI Toolkit', ['node', 'scripts/ai-ui-smoke.cjs', 'deal-1']],
     ['browser: contact toolkit + agent chat', ['node', 'scripts/ai-ui-smoke2.cjs']],
+    ['browser: settings AI, views insights/export, deal management AI refresh', ['node', 'scripts/ai-ui-smoke3.cjs']],
+    ['browser: calendar AI prep + email thread summary (Supabase mocked)', ['node', 'scripts/ai-ui-smoke4.cjs'], { APP_URL: 'http://127.0.0.1:5174' }],
     ['browser: streaming over CORS', ['node', 'scripts/ai-stream-smoke.cjs']],
   ];
-  for (const [name, [cmd, ...args]] of steps) {
+  for (const [name, [cmd, ...args], env] of steps) {
     console.log(`\n=== ${name} ===`);
-    const code = await run(cmd, args);
+    const code = await run(cmd, args, env);
     if (code) { failed++; console.log(`>>> FAILED: ${name}`); }
   }
   if (failed) console.log(`\nAI server log:\n${ai.log().slice(-1500)}`);

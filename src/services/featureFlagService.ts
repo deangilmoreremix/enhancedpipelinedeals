@@ -6,6 +6,8 @@ export const DEMO_ON_FLAGS: readonly string[] = [
   'deal_health_indicators', 'win_probability_calculator', 'deal_templates_phase3', 'deal_timeline',
   'twenty_calendar_phase6', 'deal_deadlines_calendar', 'calendar_meeting_scheduling', 'calendar_event_linking',
   'calendar_followup_reminders', 'calendar_conflict_detection', 'email_threading_auto_linking',
+  'advanced_table_view', 'advanced_kanban_view', 'advanced_dashboard', 'advanced_calendar_view',
+  'saved_views', 'custom_metrics', 'advanced_export', 'advanced_filtering',
 ];
 
 export interface FeatureFlag {

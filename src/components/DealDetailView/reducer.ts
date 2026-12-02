@@ -217,8 +217,11 @@ export const dealDetailReducer = (state: DealDetailState, action: DealDetailActi
     case 'SET_ACTIVITY_TEMPLATES':
       return { ...state, activityTemplates: action.payload };
 
-    case 'RESET_STATE':
-      return initialDealDetailState(action.payload.deal, action.payload.contactData);
+    case 'RESET_STATE': {
+      const next = initialDealDetailState(action.payload.deal, action.payload.contactData);
+      // The same deal refreshing (a save, an AI refresh) must not bounce the user off the tab they are on.
+      return state.editedDeal?.id === action.payload.deal.id ? { ...next, activeTab: state.activeTab } : next;
+    }
 
     default:
       return state;

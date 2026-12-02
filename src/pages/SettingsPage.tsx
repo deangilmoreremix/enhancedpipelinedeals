@@ -10,6 +10,7 @@ const ApiKeysSettings = React.lazy(() => import('../components/settings/ApiKeysS
 const WebhooksSettings = React.lazy(() => import('../components/settings/WebhooksSettings'));
 const RolesSettings = React.lazy(() => import('../components/settings/RolesSettings'));
 const EmailTemplatesSettings = React.lazy(() => import('../components/settings/EmailTemplatesSettings'));
+const AISettings = React.lazy(() => import('../components/settings/AISettings'));
 const GeneralSettings = React.lazy(() => import('../components/settings/GeneralSettings'));
 
 const NoAccess: React.FC = () => (
@@ -57,6 +58,7 @@ const SettingsPage: React.FC = () => {
               <Route path="webhooks" element={guard('webhooks', a => <WebhooksSettings canEdit={a === 'edit'} />)} />
               <Route path="roles" element={guard('roles', a => <RolesSettings canEdit={a === 'edit'} />)} />
               <Route path="email-templates" element={guard('email-templates', a => <EmailTemplatesSettings canEdit={a === 'edit'} />)} />
+              <Route path="ai" element={guard('ai', a => <AISettings canEdit={a === 'edit'} />)} />
               <Route path="general" element={guard('general', () => <GeneralSettings />)} />
               <Route path="*" element={<Navigate to={isTabKey(active) ? `/settings/${active}` : `/settings/${SETTINGS_TABS[0].key}`} replace />} />
             </Routes>

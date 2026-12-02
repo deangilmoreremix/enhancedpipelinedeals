@@ -33,7 +33,11 @@ export type AITask =
   | 'agent_chat'
   | 'deal_predict'
   | 'deal_strategy'
-  | 'call_script';
+  | 'call_script'
+  | 'deal_health'
+  | 'meeting_prep'
+  | 'view_insights'
+  | 'thread_summary';
 
 export interface AIToolCall {
   call_id: string;
@@ -216,5 +220,36 @@ export function parseAIJson<T = any>(text: string): T {
     const m = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
     if (!m) throw new SyntaxError('AI response did not contain JSON');
     return JSON.parse(m[0]) as T;
+  }
+}
+
+
+export interface AIStatus {
+  configured: boolean;
+  tiers: Record<'fast' | 'default' | 'deep', { model: string; effort: string }>;
+  tasks: number;
+}
+
+/** Server-side AI configuration (is a key set, which model each tier uses). Does not call OpenAI. */
+export async function getAIStatus(signal?: AbortSignal): Promise<AIStatus> {
+  const res = await fetch(AI_GATEWAY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ action: 'status' }),
+    signal,
+  });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok || body.ok === false) throw new AIGatewayError(body.error || res.statusText || 'AI status request failed', res.status);
+  return { configured: !!body.configured, tiers: body.tiers, tasks: Number(body.tasks) || 0 };
+}
+
+/** One tiny real round trip per tier; reports latency or the exact error. */
+export async function testAITier(tier: 'fast' | 'default' | 'deep'): Promise<{ ok: boolean; ms: number; model?: string; error?: string }> {
+  const t0 = Date.now();
+  try {
+    const r = await callAI('chat', { input: 'Reply with the single word OK.', tier, maxOutputTokens: 64 } as AICallOptions);
+    return { ok: true, ms: Date.now() - t0, model: (r as any).model };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: (e as Error).message };
   }
 }

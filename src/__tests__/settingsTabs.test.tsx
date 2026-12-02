@@ -59,7 +59,7 @@ describe('settings tab gating', () => {
     role = 'admin';
     at('/settings');
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(nav.querySelectorAll('a')).toHaveLength(6);
+    expect(nav.querySelectorAll('a')).toHaveLength(7);
     expect(await screen.findByText('Data model stub')).toBeInTheDocument();
   });
 

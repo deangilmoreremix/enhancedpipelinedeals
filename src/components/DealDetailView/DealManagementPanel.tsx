@@ -11,7 +11,7 @@ import DealTemplates from '../deals/DealTemplates';
 import { pushToast } from '../../store/dealRecordStore';
 import * as aiFeatures from '../../services/aiFeatures';
 import { aiErrorMessage, dealSnapshot } from '../../services/dealAssistantService';
-import type { ProbabilityFactor } from '../../types';
+import type { HealthFactor, ProbabilityFactor } from '../../types';
 
 interface DealManagementPanelProps {
   deal: Deal;
@@ -51,13 +51,37 @@ const DealManagementPanel: React.FC<DealManagementPanelProps> = ({
   const probabilityFactors = deal.probabilityFactors?.length ? deal.probabilityFactors : DealProbabilityService.analyzeProbabilityFactors(deal);
   const winProbability = deal.winProbability ?? DealProbabilityService.calculateWinProbability(deal);
 
+  // Refresh asks the Responses-backed deal_health task; if that is unavailable the rule-based score is stored instead.
   const handleHealthRefresh = async () => {
     try {
-      await onUpdate(deal.id, {
-        healthScore: DealHealthService.calculateHealthScore(deal),
-        healthFactors: DealHealthService.analyzeHealthFactors(deal)
-      });
-      pushToast('success', 'Deal health recalculated');
+      let updates: Partial<Deal>;
+      let source = 'AI';
+      try {
+        const h = await aiFeatures.assessDealHealth({ dealId: deal.id, record: dealSnapshot(deal) });
+        const scoreOf = { positive: 80, neutral: 50, negative: 20 } as const;
+        updates = {
+          healthScore: Math.round(h.health_score),
+          healthFactors: h.factors.map((f, i): HealthFactor => ({
+            id: `ai-${i}`,
+            name: f.factor,
+            category: 'progress',
+            score: scoreOf[f.impact] ?? 50,
+            weight: 1,
+            description: f.detail,
+            isPositive: f.impact !== 'negative',
+            timestamp: new Date(),
+          })),
+        };
+      } catch (aiError) {
+        source = 'rules';
+        pushToast('error', `AI health check unavailable (${aiErrorMessage(aiError)}); using rule-based score`);
+        updates = {
+          healthScore: DealHealthService.calculateHealthScore(deal),
+          healthFactors: DealHealthService.analyzeHealthFactors(deal),
+        };
+      }
+      await onUpdate(deal.id, updates);
+      pushToast('success', source === 'AI' ? 'Deal health updated by AI' : 'Deal health recalculated');
     } catch (error) {
       pushToast('error', error instanceof Error ? `Could not refresh deal health: ${error.message}` : 'Could not refresh deal health');
     }

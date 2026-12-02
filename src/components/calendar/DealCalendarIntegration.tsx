@@ -10,7 +10,48 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Badge } from '../ui/Badge';
 import { Alert } from '../ui/Alert';
-import { Calendar, Plus, Clock, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
+import { Calendar, Plus, Clock, AlertTriangle, CheckCircle, XCircle, Sparkles } from 'lucide-react';
+import * as aiFeatures from '../../services/aiFeatures';
+import { aiErrorMessage } from '../../services/dealAssistantService';
+
+/** "AI prep" for a meeting: agenda, talking points, questions and risks from the Responses-backed meeting_prep task. */
+const MeetingPrep: React.FC<{ dealId: string; event: CalendarEvent }> = ({ dealId, event }) => {
+  const [state, setState] = useState<{ status: 'idle' | 'loading' | 'error' | 'done'; error?: string; prep?: aiFeatures.MeetingPrep }>({ status: 'idle' });
+  const run = async () => {
+    setState({ status: 'loading' });
+    try {
+      const minutes = Math.max(5, Math.round((event.endTime.getTime() - event.startTime.getTime()) / 60000));
+      const prep = await aiFeatures.prepareMeeting({ dealId }, {
+        title: event.title,
+        start: event.startTime.toISOString(),
+        durationMinutes: minutes,
+        attendees: (event.attendees ?? []).map((a: any) => (typeof a === 'string' ? a : a?.email || a?.name || '')).filter(Boolean),
+      });
+      setState({ status: 'done', prep });
+    } catch (e) {
+      setState({ status: 'error', error: aiErrorMessage(e) });
+    }
+  };
+  const p = state.prep;
+  return (
+    <div className="mt-2">
+      <button type="button" onClick={run} disabled={state.status === 'loading'} data-testid="meeting-prep-btn"
+        className="inline-flex items-center text-xs text-purple-700 hover:text-purple-900 disabled:opacity-50">
+        <Sparkles className="h-3 w-3 mr-1" />{state.status === 'loading' ? 'Preparing…' : p ? 'Re-run AI prep' : 'AI prep'}
+      </button>
+      {state.status === 'error' && <p className="mt-1 text-xs text-red-600" role="alert">AI prep failed: {state.error}</p>}
+      {p && (
+        <div className="mt-2 space-y-2 rounded-md border border-purple-100 bg-purple-50 p-3 text-xs text-gray-800" data-testid="meeting-prep">
+          {p.goal && <p><span className="font-semibold">Goal:</span> {p.goal}</p>}
+          {p.agenda.length > 0 && (<div><p className="font-semibold">Agenda</p><ol className="list-decimal ml-4">{p.agenda.map((a, i) => <li key={i}>{a.item}{a.minutes ? ` (${a.minutes} min)` : ''}</li>)}</ol></div>)}
+          {p.talking_points.length > 0 && (<div><p className="font-semibold">Talking points</p><ul className="list-disc ml-4">{p.talking_points.map((t, i) => <li key={i}>{t}</li>)}</ul></div>)}
+          {p.questions.length > 0 && (<div><p className="font-semibold">Questions to ask</p><ul className="list-disc ml-4">{p.questions.map((t, i) => <li key={i}>{t}</li>)}</ul></div>)}
+          {p.risks.length > 0 && (<div><p className="font-semibold">Watch out for</p><ul className="list-disc ml-4">{p.risks.map((t, i) => <li key={i}>{t}</li>)}</ul></div>)}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface DealCalendarIntegrationProps {
   dealId: string;
@@ -219,7 +260,8 @@ export const DealCalendarIntegration: React.FC<DealCalendarIntegrationProps> = (
                     .sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
                     .slice(0, 5)
                     .map((event) => (
-                      <div key={event.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                      <div key={event.id} className="p-3 bg-gray-50 rounded-lg">
+                       <div className="flex items-center justify-between">
                         <div className="flex-1">
                           <p className="text-sm font-medium text-gray-900">{event.title}</p>
                           <p className="text-xs text-gray-500">
@@ -239,6 +281,8 @@ export const DealCalendarIntegration: React.FC<DealCalendarIntegrationProps> = (
                             </span>
                           )}
                         </div>
+                       </div>
+                       <MeetingPrep dealId={dealId} event={event} />
                       </div>
                     ))}
                 </div>

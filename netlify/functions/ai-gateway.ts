@@ -11,7 +11,7 @@
  */
 import type { Handler } from '@netlify/functions';
 import { runWorkspaceChat, cleanMessages, WORKSPACE_CHAT_SCHEMA, WORKSPACE_CHAT_SYSTEM } from './_workspaceChat';
-import { CORS_HEADERS, json, respond, respondStream, RespondOptions, authorize, userClient, rateLimited } from './_openai';
+import { CORS_HEADERS, MODEL_TIERS, json, respond, respondStream, RespondOptions, authorize, userClient, rateLimited } from './_openai';
 
 type Obj = Record<string, unknown>;
 const str = { type: 'string' };
@@ -260,6 +260,49 @@ confidence is 0-100 for identity match + data reliability.`,
       }),
     },
   },
+  deal_health: {
+    tier: 'default',
+    system: `${BASE} Score the health of the deal in CONTEXT (0-100, higher = healthier) from its stage, age, value, close date, activity, notes and contact engagement. List the factors that raise or lower the score, each grounded in the data, and give a one-sentence summary.`,
+    schema: {
+      name: 'deal_health',
+      schema: obj({
+        health_score: num,
+        summary: str,
+        factors: { type: 'array', items: obj({ factor: str, impact: { type: 'string', enum: ['positive', 'negative', 'neutral'] }, detail: str }) },
+      }),
+    },
+  },
+  meeting_prep: {
+    tier: 'default',
+    system: `${BASE} Prepare the user for the meeting described in the input about the deal/contact in CONTEXT: the meeting goal, a short time-boxed agenda, talking points tied to the data, discovery questions, and the risks or objections to expect.`,
+    schema: {
+      name: 'meeting_prep',
+      schema: obj({
+        goal: str,
+        agenda: { type: 'array', items: obj({ item: str, minutes: num }) },
+        talking_points: strArr,
+        questions: strArr,
+        risks: strArr,
+      }),
+    },
+  },
+  view_insights: {
+    tier: 'default',
+    system: `${BASE} CONTEXT (JSON) is a summary of the user's current pipeline view: counts and values per stage, the filters applied and a sample of deals. Report what stands out: a one-sentence headline, up to 5 insights (each with a severity of info, warning or critical) and up to 3 recommended actions. Use only the numbers in CONTEXT.`,
+    schema: {
+      name: 'view_insights',
+      schema: obj({
+        headline: str,
+        insights: { type: 'array', items: obj({ title: str, detail: str, severity: { type: 'string', enum: ['info', 'warning', 'critical'] } }) },
+        recommended_actions: strArr,
+      }),
+    },
+  },
+  thread_summary: {
+    tier: 'fast',
+    system: `${BASE} The input is an email thread (oldest first). Summarize where the conversation stands in 2-3 sentences, list open action items and questions, label the overall tone (positive, neutral or negative) and suggest the single best next step.`,
+    schema: { name: 'thread_summary', schema: obj({ summary: str, action_items: strArr, tone: { type: 'string', enum: ['positive', 'neutral', 'negative'] }, next_step: str }) },
+  },
   email_summary: {
     tier: 'fast',
     system: `${BASE} Summarize the email in one or two sentences, then list any explicit action items or questions asked of the recipient.`,
@@ -362,6 +405,10 @@ const ALIASES: Record<string, string> = {
   'email-sentiment': 'email_sentiment',
   'email-summary': 'email_summary',
   'agent-chat': 'agent_chat',
+  'deal-health': 'deal_health',
+  'meeting-prep': 'meeting_prep',
+  'view-insights': 'view_insights',
+  'thread-summary': 'thread_summary',
   generate_agent_response: 'agent_chat',
   predict_deal_outcome: 'deal_predict',
   optimize_deal_strategy: 'deal_strategy',
@@ -453,6 +500,16 @@ export const handler: Handler = async (event) => {
     body = JSON.parse(event.body || '{}');
   } catch {
     return json(400, { ok: false, error: 'Invalid JSON body' });
+  }
+
+  // Status probe: never calls OpenAI and never returns the key, only whether one is configured and which models each tier maps to.
+  if (body.action === 'status') {
+    return json(200, {
+      ok: true,
+      configured: !!process.env.OPENAI_API_KEY,
+      tiers: Object.fromEntries(Object.entries(MODEL_TIERS).map(([k, v]) => [k, { model: v.model, effort: v.effort }])),
+      tasks: Object.keys(TASKS).length,
+    });
   }
 
   const requested = String(body.task || body.taskType || 'chat');

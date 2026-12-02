@@ -2,7 +2,11 @@ import { supabase, isSupabaseConfigured } from './supabaseService';
 import { isDemoMode } from '../config/demoMode';
 
 /** Deal management flags that are always ON in demo mode (there is no feature_flags table to read). */
-export const DEMO_ON_FLAGS: readonly string[] = ['deal_health_indicators', 'win_probability_calculator', 'deal_templates_phase3', 'deal_timeline'];
+export const DEMO_ON_FLAGS: readonly string[] = [
+  'deal_health_indicators', 'win_probability_calculator', 'deal_templates_phase3', 'deal_timeline',
+  'twenty_calendar_phase6', 'deal_deadlines_calendar', 'calendar_meeting_scheduling', 'calendar_event_linking',
+  'calendar_followup_reminders', 'calendar_conflict_detection', 'email_threading_auto_linking',
+];
 
 export interface FeatureFlag {
   id: string;

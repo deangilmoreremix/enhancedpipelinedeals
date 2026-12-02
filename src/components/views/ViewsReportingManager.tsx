@@ -12,7 +12,8 @@ import {
   Share,
   Download,
   Filter,
-  Plus
+  Plus,
+  Sparkles
 } from 'lucide-react';
 import { AdvancedTableView } from './AdvancedTableView';
 import { AdvancedKanbanView } from './AdvancedKanbanView';
@@ -23,6 +24,8 @@ import { CustomMetricsService } from '../../services/customMetricsService';
 import { AdvancedFilteringService } from '../../services/advancedFilteringService';
 import { exportService } from '../../services/exportService';
 import { FeatureFlagService } from '../../services/featureFlagService';
+import * as aiFeatures from '../../services/aiFeatures';
+import { aiErrorMessage } from '../../services/dealAssistantService';
 
 interface ViewsReportingManagerProps {
   deals: Record<string, Deal>;
@@ -52,6 +55,8 @@ export const ViewsReportingManager: React.FC<ViewsReportingManagerProps> = ({
   const [showFiltersPanel, setShowFiltersPanel] = useState(false);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [viewName, setViewName] = useState('');
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [insights, setInsights] = useState<{ status: 'idle' | 'loading' | 'error' | 'done'; error?: string; result?: aiFeatures.ViewInsights }>({ status: 'idle' });
 
   // Feature flags
   const [featureFlags, setFeatureFlags] = useState<Record<string, boolean>>({});
@@ -184,6 +189,37 @@ export const ViewsReportingManager: React.FC<ViewsReportingManagerProps> = ({
       exportService.downloadFile(exportData, filename, mimeType);
     } catch (error) {
       console.error('Export failed:', error);
+    }
+  };
+
+  // Ask the Responses-backed view_insights task about exactly what is on screen (filtered deals, per-stage totals)
+  const runInsights = async () => {
+    setInsights({ status: 'loading' });
+    try {
+      const visible = AdvancedFilteringService.filterDeals(Object.values(deals), filters);
+      const byStage = sortedStages(stageList).map(st => {
+        const d = visible.filter(x => x.stage === st.key);
+        return { stage: st.name, deals: d.length, value: d.reduce((n, x) => n + (x.value || 0), 0), won: !!st.isWon, lost: !!st.isLost };
+      }).filter(x => x.deals > 0);
+      const now = Date.now();
+      const sample = [...visible].sort((a, b) => (b.value || 0) - (a.value || 0)).slice(0, 15).map(x => ({
+        title: x.title, company: x.company, stage: x.stage, value: x.value, probability: x.probability,
+        dueDate: x.dueDate ? new Date(x.dueDate).toISOString().slice(0, 10) : null,
+        overdue: !!x.dueDate && new Date(x.dueDate).getTime() < now,
+      }));
+      const result = await aiFeatures.analyzeView({
+        viewType: currentViewType,
+        view: currentSavedView?.name ?? null,
+        filters: filters.map(f => ({ field: (f as any).field, operator: (f as any).operator, value: (f as any).value })),
+        totalDeals: visible.length,
+        totalValue: visible.reduce((n, x) => n + (x.value || 0), 0),
+        byStage,
+        topDeals: sample,
+        overdueCount: sample.filter(x => x.overdue).length,
+      });
+      setInsights({ status: 'done', result });
+    } catch (e) {
+      setInsights({ status: 'error', error: aiErrorMessage(e) });
     }
   };
 
@@ -357,19 +393,43 @@ export const ViewsReportingManager: React.FC<ViewsReportingManagerProps> = ({
               </button>
             )}
 
+            <button
+              onClick={runInsights}
+              disabled={insights.status === 'loading'}
+              data-testid="view-insights-btn"
+              className="flex items-center gap-2 px-3 py-2 text-purple-700 hover:bg-purple-50 rounded text-sm font-medium disabled:opacity-50"
+            >
+              <Sparkles className="w-4 h-4" />
+              {insights.status === 'loading' ? 'Analyzing…' : 'AI insights'}
+            </button>
+
             {featureFlags.advanced_export && (
               <div className="relative">
-                <button className="flex items-center gap-2 px-3 py-2 text-gray-600 hover:bg-gray-100 rounded text-sm font-medium">
+                <button
+                  onClick={() => setShowExportMenu(v => !v)}
+                  aria-haspopup="menu"
+                  aria-expanded={showExportMenu}
+                  className="flex items-center gap-2 px-3 py-2 text-gray-600 hover:bg-gray-100 rounded text-sm font-medium"
+                >
                   <Download className="w-4 h-4" />
                   Export
                 </button>
-                {/* Export dropdown would go here */}
+                {showExportMenu && (
+                  <div role="menu" className="absolute right-0 z-20 mt-1 w-32 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                    {(['csv', 'xlsx', 'json', 'pdf'] as const).map(f => (
+                      <button
+                        key={f}
+                        role="menuitem"
+                        onClick={() => { setShowExportMenu(false); void exportCurrentView(f); }}
+                        className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-100"
+                      >
+                        {f.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
-
-            <button className="p-2 text-gray-600 hover:bg-gray-100 rounded">
-              <Settings className="w-5 h-5" />
-            </button>
           </div>
         </div>
 
@@ -395,6 +455,30 @@ export const ViewsReportingManager: React.FC<ViewsReportingManagerProps> = ({
         )}
       </div>
 
+      {/* AI insights */}
+      {insights.status !== 'idle' && insights.status !== 'loading' && (
+        <div className="border-b border-purple-100 bg-purple-50 px-6 py-4" data-testid="view-insights">
+          <div className="flex items-start justify-between">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-purple-900"><Sparkles className="w-4 h-4" />AI insights</h3>
+            <button onClick={() => setInsights({ status: 'idle' })} aria-label="Dismiss insights" className="text-purple-400 hover:text-purple-700">×</button>
+          </div>
+          {insights.status === 'error' && <p className="mt-2 text-sm text-red-600" role="alert">AI insights failed: {insights.error}</p>}
+          {insights.result && (
+            <div className="mt-2 space-y-2 text-sm text-gray-800">
+              <p className="font-medium">{insights.result.headline}</p>
+              <ul className="space-y-1">
+                {insights.result.insights.map((it, i) => (
+                  <li key={i}><span className={it.severity === 'critical' ? 'text-red-700 font-semibold' : it.severity === 'warning' ? 'text-amber-700 font-semibold' : 'font-semibold'}>{it.title}</span> — {it.detail}</li>
+                ))}
+              </ul>
+              {insights.result.recommended_actions.length > 0 && (
+                <div><p className="font-semibold">Recommended</p><ul className="list-disc ml-5">{insights.result.recommended_actions.map((a, i) => <li key={i}>{a}</li>)}</ul></div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Filters Panel */}
       {showFiltersPanel && featureFlags.advanced_filtering && (
         <div className="bg-white border-b border-gray-200 px-6 py-4">
@@ -408,10 +492,19 @@ export const ViewsReportingManager: React.FC<ViewsReportingManagerProps> = ({
             </button>
           </div>
 
-          {/* Advanced filtering UI would go here */}
-          <div className="text-sm text-gray-600">
-            Advanced filtering controls - {filters.length} active filters
-          </div>
+          {filters.length === 0 ? (
+            <p className="text-sm text-gray-600">No filters are applied. Add filters from the table toolbar; they apply to every view, exports and AI insights.</p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {filters.map((f: any, i) => (
+                <span key={i} className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1 text-xs text-blue-800">
+                  {String(f.field)} {String(f.operator)} {Array.isArray(f.value) ? f.value.join(', ') : String(f.value ?? '')}
+                  <button aria-label="Remove filter" onClick={() => setFilters(prev => prev.filter((_, j) => j !== i))} className="text-blue-500 hover:text-blue-800">×</button>
+                </span>
+              ))}
+              <button onClick={() => setFilters([])} className="text-xs text-gray-600 underline">Clear all</button>
+            </div>
+          )}
         </div>
       )}
 

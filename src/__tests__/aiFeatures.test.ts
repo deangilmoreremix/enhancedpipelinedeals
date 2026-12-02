@@ -34,6 +34,10 @@ describe('aiFeatures: every feature calls its gateway task', () => {
     ['salesCoach', () => ai.salesCoach({ dealId: UUID }), 'sales_coach'],
     ['buildPlaybooks', () => ai.buildPlaybooks({ dealId: UUID }), 'playbooks'],
     ['writeVideoScript', () => ai.writeVideoScript({ dealId: UUID }), 'video_script'],
+    ['assessDealHealth', () => ai.assessDealHealth({ dealId: UUID }), 'deal_health'],
+    ['prepareMeeting', () => ai.prepareMeeting({ dealId: UUID }, { title: 'Demo' }), 'meeting_prep'],
+    ['analyzeView', () => ai.analyzeView({ totalDeals: 3 }), 'view_insights'],
+    ['summarizeThread', () => ai.summarizeThread([{ from: 'a@b.c', body: 'hi' }]), 'thread_summary'],
     ['agentChat', () => ai.agentChat([{ role: 'user', content: 'hi' }], { personality: 'warm' }, { dealId: UUID }), 'agent_chat'],
   ];
 

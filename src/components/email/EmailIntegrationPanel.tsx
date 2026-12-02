@@ -6,7 +6,9 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Badge } from '../ui/Badge';
 import { Card } from '../ui/Card';
-import { Mail, Calendar, Users, Clock, Link as LinkIcon, ExternalLink } from 'lucide-react';
+import { Mail, Calendar, Users, Clock, Link as LinkIcon, ExternalLink, Sparkles } from 'lucide-react';
+import * as aiFeatures from '../../services/aiFeatures';
+import { aiErrorMessage } from '../../services/dealAssistantService';
 
 interface EmailIntegrationPanelProps {
   recordType: 'deal' | 'contact';
@@ -24,6 +26,22 @@ export const EmailIntegrationPanel: React.FC<EmailIntegrationPanelProps> = ({
   const [threadEmails, setThreadEmails] = useState<Email[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [threadAI, setThreadAI] = useState<{ status: 'idle' | 'loading' | 'error' | 'done'; error?: string; result?: aiFeatures.ThreadSummary }>({ status: 'idle' });
+
+  // Summarize the open thread with the Responses-backed thread_summary task
+  const summarizeSelectedThread = async () => {
+    setThreadAI({ status: 'loading' });
+    try {
+      const result = await aiFeatures.summarizeThread(
+        [...threadEmails]
+          .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime())
+          .map(e => ({ from: e.fromEmail, date: e.sentAt.toISOString(), body: e.bodyText || (e.bodyHtml ?? '').replace(/<[^>]*>/g, ' ') })),
+      );
+      setThreadAI({ status: 'done', result });
+    } catch (e) {
+      setThreadAI({ status: 'error', error: aiErrorMessage(e) });
+    }
+  };
 
   // Feature flags
   const emailThreadingEnabled = useFeatureFlag('email_threading_auto_linking');
@@ -61,6 +79,7 @@ export const EmailIntegrationPanel: React.FC<EmailIntegrationPanelProps> = ({
   }, [loadEmailThreads]);
 
   useEffect(() => {
+    setThreadAI({ status: 'idle' });
     if (selectedThread) {
       loadThreadEmails(selectedThread.id);
     }
@@ -180,6 +199,21 @@ export const EmailIntegrationPanel: React.FC<EmailIntegrationPanelProps> = ({
                 </div>
               </div>
 
+              <div className="mb-4">
+                <Button variant="outline" size="sm" onClick={summarizeSelectedThread} disabled={threadAI.status === 'loading' || threadEmails.length === 0} data-testid="thread-summary-btn">
+                  <Sparkles className="h-4 w-4 mr-1" />{threadAI.status === 'loading' ? 'Summarizing…' : 'Summarize thread with AI'}
+                </Button>
+                {threadAI.status === 'error' && <p className="mt-2 text-sm text-red-600" role="alert">AI summary failed: {threadAI.error}</p>}
+                {threadAI.result && (
+                  <div className="mt-3 rounded-md border border-purple-100 bg-purple-50 p-3 text-sm text-gray-800" data-testid="thread-summary">
+                    <p>{threadAI.result.summary}</p>
+                    <p className="mt-1 text-xs text-gray-600">Tone: {threadAI.result.tone}</p>
+                    {threadAI.result.action_items.length > 0 && (<ul className="mt-2 list-disc ml-4">{threadAI.result.action_items.map((a, i) => <li key={i}>{a}</li>)}</ul>)}
+                    {threadAI.result.next_step && <p className="mt-2"><span className="font-semibold">Next step:</span> {threadAI.result.next_step}</p>}
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-4">
                 {threadEmails.map((email) => (
                   <Card key={email.id} className="p-4">
@@ -210,7 +244,7 @@ export const EmailIntegrationPanel: React.FC<EmailIntegrationPanelProps> = ({
                           {email.sentAt.toLocaleString()}
                         </span>
                         {email.aiSummary && (
-                          <Badge variant="outline" className="text-xs mt-1">
+                          <Badge variant="outline" className="text-xs mt-1" title={email.aiSummary}>
                             AI Summary
                           </Badge>
                         )}

@@ -48,6 +48,14 @@ export interface DealPrediction {
   factors: Array<{ factor: string; impact: 'positive' | 'negative' | 'neutral'; evidence: string }>;
   reasoning: string;
 }
+export interface DealHealth {
+  health_score: number;
+  summary: string;
+  factors: Array<{ factor: string; impact: 'positive' | 'negative' | 'neutral'; detail: string }>;
+}
+export interface MeetingPrep { goal: string; agenda: Array<{ item: string; minutes: number }>; talking_points: string[]; questions: string[]; risks: string[] }
+export interface ViewInsights { headline: string; insights: Array<{ title: string; detail: string; severity: 'info' | 'warning' | 'critical' }>; recommended_actions: string[] }
+export interface ThreadSummary { summary: string; action_items: string[]; tone: 'positive' | 'neutral' | 'negative'; next_step: string }
 export interface DealStrategy {
   summary: string;
   steps: Array<{ priority: number; action: string; timing: string; rationale: string }>;
@@ -161,6 +169,34 @@ export const predictDeal = (ref: RecordRef, horizon: '1week' | '1month' | '3mont
     factors: arr<DealPrediction['factors'][number]>(d.factors),
     reasoning: str(d.reasoning),
   }));
+export const assessDealHealth = (ref: RecordRef) =>
+  structured<DealHealth>('deal_health', 'Score the health of this deal.', ref).then((d) => ({
+    summary: str(d.summary),
+    health_score: Math.max(0, Math.min(100, num(d.health_score))),
+    factors: arr<DealHealth['factors'][number]>(d.factors),
+  }));
+export const prepareMeeting = (ref: RecordRef, meeting: { title: string; start?: string; durationMinutes?: number; attendees?: string[] }) =>
+  structured<MeetingPrep>('meeting_prep', `Meeting: ${meeting.title}${meeting.start ? `\nWhen: ${meeting.start}` : ''}${meeting.durationMinutes ? `\nLength: ${meeting.durationMinutes} minutes` : ''}${meeting.attendees?.length ? `\nAttendees: ${meeting.attendees.join(', ')}` : ''}`, ref).then((d) => ({
+    goal: str(d.goal),
+    agenda: arr<MeetingPrep['agenda'][number]>(d.agenda),
+    talking_points: arr<string>(d.talking_points),
+    questions: arr<string>(d.questions),
+    risks: arr<string>(d.risks),
+  }));
+/** Insights on the current pipeline view. `summary` is a compact JSON-able description of what the user is looking at. */
+export const analyzeView = (summary: Record<string, unknown>, signal?: AbortSignal) =>
+  callAI<ViewInsights>('view_insights', { input: 'Analyze this pipeline view.', context: summary, signal }).then((r) => {
+    const d = r.data;
+    if (!d) throw new Error('The model returned no insights.');
+    return { headline: str(d.headline), insights: arr<ViewInsights['insights'][number]>(d.insights), recommended_actions: arr<string>(d.recommended_actions) };
+  });
+export const summarizeThread = (messages: Array<{ from: string; date?: string; body: string }>) =>
+  structured<ThreadSummary>('thread_summary', messages.map((m) => `From: ${m.from}${m.date ? ` (${m.date})` : ''}\n${m.body.slice(0, 3000)}`).join('\n\n---\n\n').slice(0, 16000)).then((d) => ({
+    summary: str(d.summary),
+    action_items: arr<string>(d.action_items),
+    tone: d.tone ?? 'neutral',
+    next_step: str(d.next_step),
+  }));
 export const planDealStrategy = (
   ref: RecordRef,
   opts: { stage?: string; timeConstraint?: 'urgent' | 'normal' | 'flexible'; riskTolerance?: 'low' | 'medium' | 'high' } = {},
@@ -245,4 +281,5 @@ export const AI_FEATURE_TASKS = [
   'deal_goals', 'deal_assistant', 'contact_automation', 'deal_automation', 'sales_coach', 'playbooks', 'video_script',
   'enrichment', 'social_discovery', 'web_research', 'contact_public_enrichment', 'company_public_enrichment', 'workspace_chat',
   'email_sentiment', 'email_summary', 'agent_chat', 'deal_predict', 'deal_strategy', 'call_script',
+  'deal_health', 'meeting_prep', 'view_insights', 'thread_summary',
 ] as const;

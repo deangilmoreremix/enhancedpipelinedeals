@@ -688,8 +688,10 @@ export class WorkflowExecutionEngine {
       const { callAI } = await import('./aiClient');
 
       const prompt = this.interpolateVariables(action.config.aiAgentPrompt || '', execution);
+      const tierCandidate = String(action.config.aiAgentModel ?? '');
       const result = await callAI('chat', {
         input: prompt,
+        tier: (['fast', 'default', 'deep'].includes(tierCandidate) ? tierCandidate : undefined) as any,
         context: {
           model: action.config.aiAgentModel,
           tools: action.config.aiAgentTools,

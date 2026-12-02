@@ -1,0 +1,39 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+
+const getAIStatus = jest.fn();
+const testAITier = jest.fn();
+jest.mock('../services/aiClient', () => ({ getAIStatus: (...a: unknown[]) => getAIStatus(...a), testAITier: (...a: unknown[]) => testAITier(...a) }));
+
+import AISettings from '../components/settings/AISettings';
+
+const tiers = { fast: { model: 'm-fast', effort: 'none' }, default: { model: 'm-def', effort: 'medium' }, deep: { model: 'm-deep', effort: 'high' } };
+
+describe('AI settings tab', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('shows configured state, tier models and runs a connection test', async () => {
+    getAIStatus.mockResolvedValue({ configured: true, tiers, tasks: 32 });
+    testAITier.mockResolvedValue({ ok: true, ms: 120 });
+    render(<AISettings />);
+    expect(await screen.findByText('m-deep')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-configured')).toHaveTextContent('configured on the server');
+    fireEvent.click(screen.getByTestId('test-fast'));
+    await waitFor(() => expect(testAITier).toHaveBeenCalledWith('fast'));
+    expect(await screen.findByText(/OK · 120 ms/)).toBeInTheDocument();
+  });
+
+  it('tells the admin when no key is configured and disables tests', async () => {
+    getAIStatus.mockResolvedValue({ configured: false, tiers, tasks: 32 });
+    render(<AISettings />);
+    expect(await screen.findByText(/OPENAI_API_KEY/)).toBeInTheDocument();
+    expect(screen.getByTestId('test-fast')).toBeDisabled();
+  });
+
+  it('shows the error when the service is unreachable', async () => {
+    getAIStatus.mockRejectedValue(new Error('Unauthorized'));
+    render(<AISettings />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unauthorized');
+  });
+});

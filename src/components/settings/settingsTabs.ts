@@ -1,6 +1,6 @@
 import type { RoleName } from '../../services/permissionService';
 
-export type SettingsTabKey = 'data-model' | 'api-keys' | 'webhooks' | 'roles' | 'email-templates' | 'general';
+export type SettingsTabKey = 'data-model' | 'api-keys' | 'webhooks' | 'roles' | 'email-templates' | 'ai' | 'general';
 /** none = hidden / no access, read = visible but view-only, edit = full access. */
 export type TabAccess = 'none' | 'read' | 'edit';
 
@@ -12,6 +12,7 @@ export const SETTINGS_TABS: readonly SettingsTab[] = [
   { key: 'webhooks', label: 'Webhooks', description: 'Outbound webhooks and inbound workflow triggers' },
   { key: 'roles', label: 'Roles & permissions', description: 'Who can do what' },
   { key: 'email-templates', label: 'Email templates', description: 'Templates and snippets with variables' },
+  { key: 'ai', label: 'AI', description: 'Models and OpenAI connection' },
   { key: 'general', label: 'General', description: 'App preferences' },
 ];
 
@@ -27,6 +28,7 @@ export function tabAccess(tab: SettingsTabKey, role: RoleName): TabAccess {
     case 'webhooks': return privileged ? 'edit' : 'none';
     case 'roles': return role === 'admin' ? 'edit' : 'read';
     case 'email-templates': return role === 'viewer' ? 'read' : 'edit';
+    case 'ai': return privileged ? 'edit' : 'none';
     case 'general': return 'edit';
   }
 }

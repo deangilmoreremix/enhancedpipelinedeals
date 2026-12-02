@@ -27,7 +27,7 @@ const strictViolations = (schema: any, path = '$'): string[] => {
 
 describe('AI endpoint coverage', () => {
   it('has a gateway task for each new feature endpoint', () => {
-    for (const t of ['email_sentiment', 'email_summary', 'agent_chat', 'deal_predict', 'deal_strategy', 'call_script']) {
+    for (const t of ['email_sentiment', 'email_summary', 'agent_chat', 'deal_predict', 'deal_strategy', 'call_script', 'deal_health', 'meeting_prep', 'view_insights', 'thread_summary']) {
       expect(TASKS[t]).toBeDefined();
     }
   });

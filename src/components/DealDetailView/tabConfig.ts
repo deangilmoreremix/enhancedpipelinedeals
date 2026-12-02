@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   User, Brain, TrendingUp, MessageSquare, BarChart3, Zap, Settings, Calendar, Mail, FileText, ListChecks,
-  Paperclip, Clock, Sparkles
+  Paperclip, Clock, Sparkles, Wand2
 } from 'lucide-react';
 import type { DealViewPrefs } from '../../services/dealViewPrefsService';
 
@@ -16,6 +16,7 @@ export const TAB_DEFS: TabDef[] = [
   { id: 'timeline', label: 'Timeline', icon: Clock },
   { id: 'insights', label: 'AI Insights', icon: Brain },
   { id: 'assistant', label: 'Assistant', icon: Sparkles },
+  { id: 'toolkit', label: 'AI Toolkit', icon: Wand2 },
   { id: 'journey', label: 'Journey', icon: TrendingUp },
   { id: 'communication', label: 'Communication', icon: MessageSquare },
   { id: 'calendar', label: 'Calendar', icon: Calendar },

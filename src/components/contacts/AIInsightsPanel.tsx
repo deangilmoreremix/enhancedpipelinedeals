@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Contact } from '../../types/contact';
 import { callAI } from '../../services/aiClient';
+import { ContactAIToolkit } from './ContactAIToolkit';
 import {
   Brain,
   Sparkles,
@@ -410,6 +411,8 @@ export const AIInsightsPanel: React.FC<AIInsightsPanelProps> = ({ contact }) => 
           )}
         </div>
       </div>
+
+      <ContactAIToolkit contact={contact} />
     </div>
   );
 };

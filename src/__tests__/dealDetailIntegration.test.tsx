@@ -309,7 +309,7 @@ describe('tab customization', () => {
   });
 
   it('numbers the first nine visible tabs and the hint shrinks with fewer tabs', async () => {
-    await act(async () => { await useDealViewPrefsStore.getState().setHiddenTabs(['files', 'timeline', 'insights', 'assistant', 'journey', 'communication', 'calendar', 'email']); });
+    await act(async () => { await useDealViewPrefsStore.getState().setHiddenTabs(['files', 'timeline', 'insights', 'assistant', 'toolkit', 'journey', 'communication', 'calendar', 'email']); });
     render(<Harness />);
     expect(screen.getByText('1-6')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true });

@@ -30,7 +30,7 @@ import DealCalendarPanel from '../deals/DealCalendarPanel';
 import DealToasts from '../deals/DealToasts';
 import RecordShortcutHelp from '../deals/RecordShortcutHelp';
 import MergeDealsModal from '../deals/MergeDealsModal';
-import { DealInsightsTab, DealAssistantPanel } from '../deals/ai';
+import { DealInsightsTab, DealAssistantPanel, DealAIToolkit } from '../deals/ai';
 import { ManageFieldsDialog } from '../deals/fields/ManageFieldsDialog';
 import { orderDealIds, neighbours } from '../deals/dealOrder';
 import { findDuplicatesOf } from '../../services/dealMergeService';
@@ -318,6 +318,10 @@ export const DealDetailModal: React.FC<DealDetailModalProps> = ({
 
             {state.activeTab === 'assistant' && (
               <div className="p-6"><DealAssistantPanel dealId={deal.id} /></div>
+            )}
+
+            {state.activeTab === 'toolkit' && (
+              <div className="p-6"><DealAIToolkit dealId={deal.id} contactId={state.linkedContact?.id ?? deal.contactId ?? null} /></div>
             )}
 
             {state.activeTab === 'journey' && (

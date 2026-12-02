@@ -7,7 +7,7 @@ import { pushToast } from '../store/dealRecordStore';
 
 /** Tabs of the deal view that actions can switch to. */
 export type DealViewTab =
-  | 'overview' | 'notes' | 'tasks' | 'files' | 'timeline' | 'insights' | 'assistant' | 'journey'
+  | 'overview' | 'notes' | 'tasks' | 'files' | 'timeline' | 'insights' | 'assistant' | 'toolkit' | 'journey'
   | 'communication' | 'calendar' | 'email' | 'analytics' | 'automation' | 'management';
 
 export type ButtonAction =

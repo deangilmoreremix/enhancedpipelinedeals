@@ -224,7 +224,7 @@ First, provide your reasoning analysis in <analysis> tags, then provide the emai
       console.log(`💡 Enhanced Insights Generation with ${selectedModel}`);
 
       const model = getModelById(selectedModel);
-      const maxInsights = model?.family === 'GPT-5' ? 8 : 6; // More insights for GPT-5
+      const maxInsights = model?.family === 'GPT-5' ? 8 : 6; // Larger budget for the flagship tier
 
       const systemMessage = {
         role: 'system',
@@ -340,7 +340,7 @@ First, provide your reasoning analysis in <analysis> tags, then provide the emai
       console.log(`🎯 Enhanced Next Actions with ${selectedModel}`);
 
       const model = getModelById(selectedModel);
-      const maxActions = model?.family === 'GPT-5' ? 8 : 6; // More actions for GPT-5
+      const maxActions = model?.family === 'GPT-5' ? 8 : 6; // Larger budget for the flagship tier
 
       const systemMessage = {
         role: 'system',

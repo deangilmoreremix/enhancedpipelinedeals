@@ -1,3 +1,4 @@
+import { useDealStore } from '../store/dealStore';
 import React, { useState, useRef, useMemo } from 'react';
 import { Deal } from '../types';
 import { DealCardHeader } from './ui/DealCardHeader';
@@ -177,31 +178,6 @@ export const AIEnhancedDealCard: React.FC<AIEnhancedDealCardProps> = ({
       return;
     }
 
-    // Trigger AI analysis when card is clicked (if probability is low or not analyzed)
-    if (deal.probability < 70) {
-      try {
-        const { getAIFunctionOrchestrator } = await import('../services/aiFunctionOrchestrator');
-        const orchestrator = getAIFunctionOrchestrator();
-
-        // Run comprehensive deal analysis in background
-        setTimeout(async () => {
-          await orchestrator.executeFunction('comprehensive_deal_analysis', {
-            dealId: deal.id,
-            includeMarketResearch: false, // Quick analysis for card click
-            includeStakeholderAnalysis: false
-          }, {
-            userId: 'current-user',
-            componentId: 'deal-card-click',
-            entityType: 'deal',
-            entityId: deal.id,
-            timestamp: Date.now()
-          });
-        }, 500); // Small delay to not block UI
-      } catch (error) {
-        console.error('Background AI analysis failed:', error);
-      }
-    }
-
     onClick();
   };
 
@@ -211,30 +187,12 @@ export const AIEnhancedDealCard: React.FC<AIEnhancedDealCardProps> = ({
 
     setLocalAnalyzing(true);
     try {
-      // Call existing analyze function
-      await onAnalyze(deal);
-
-      // Additionally trigger AI function orchestrator
-      const { getAIFunctionOrchestrator } = await import('../services/aiFunctionOrchestrator');
-      const orchestrator = getAIFunctionOrchestrator();
-
-      await orchestrator.executeFunction('comprehensive_deal_analysis', {
-        dealId: deal.id,
-        includeMarketResearch: true,
-        includeStakeholderAnalysis: true
-      }, {
-        userId: 'current-user',
-        componentId: 'deal-card-analyze',
-        entityType: 'deal',
-        entityId: deal.id,
-        timestamp: Date.now()
-      });
-
-      setLastEnrichment({
-        confidence: Math.max(deal.probability, 75),
-        aiProvider: 'OpenAI (GPT-6)',
-        timestamp: new Date()
-      });
+      const ok = await onAnalyze(deal);
+      if (ok) {
+        // Real score from the analysis the Pipeline just stored on the deal (no invented confidence)
+        const fresh = useDealStore.getState().deals[deal.id];
+        setLastEnrichment({ confidence: fresh?.aiScore, aiProvider: 'OpenAI Responses API', timestamp: new Date() });
+      }
     } catch (error) {
       console.error('Analysis failed:', error);
     } finally {
@@ -248,30 +206,8 @@ export const AIEnhancedDealCard: React.FC<AIEnhancedDealCardProps> = ({
 
     setLocalEnriching(true);
     try {
-      // Call existing enrich function
-      await onAIEnrich(deal);
-
-      // Additionally trigger AI function orchestrator for enrichment
-      const { getAIFunctionOrchestrator } = await import('../services/aiFunctionOrchestrator');
-      const orchestrator = getAIFunctionOrchestrator();
-
-      await orchestrator.executeFunction('enrich_contact_data', {
-        contactId: deal.contact, // Use contact from deal
-        includeSocialProfiles: true,
-        includeCompanyResearch: true
-      }, {
-        userId: 'current-user',
-        componentId: 'deal-card-enrich',
-        entityType: 'deal',
-        entityId: deal.id,
-        timestamp: Date.now()
-      });
-
-      setLastEnrichment({
-        confidence: Math.min(deal.probability + 10, 95),
-        aiProvider: 'OpenAI GPT-4o',
-        timestamp: new Date()
-      });
+      const ok = await onAIEnrich(deal);
+      if (ok) setLastEnrichment({ aiProvider: 'OpenAI web search', timestamp: new Date() });
     } catch (error) {
       console.error('Enrichment failed:', error);
     } finally {

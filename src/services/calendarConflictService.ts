@@ -141,18 +141,26 @@ export class CalendarConflictService {
    * Suggest resolution for a conflict
    */
   private static suggestResolution(conflictingEvent: CalendarEvent, newEvent: ConflictCheckOptions): string {
-    const suggestions = [
-      'Reschedule to a different time',
-      'Make the meeting shorter',
-      'Check if the conflicting event can be moved'
-    ];
-
     // Prioritize based on event types
     if (conflictingEvent.eventType === 'deadline') {
       return 'The conflicting event is a deadline - consider rescheduling your meeting';
     }
 
-    return suggestions[Math.floor(Math.random() * suggestions.length)];
+    // Deterministic, based on how the two events actually overlap
+    const newStart = newEvent.startTime.getTime();
+    const newEnd = newEvent.endTime.getTime();
+    const exStart = new Date(conflictingEvent.startTime).getTime();
+    const exEnd = new Date(conflictingEvent.endTime).getTime();
+    const overlapMin = Math.max(0, Math.min(newEnd, exEnd) - Math.max(newStart, exStart)) / 60000;
+    const newMin = (newEnd - newStart) / 60000;
+
+    if (newStart < exStart && overlapMin < newMin) {
+      return `Shorten the meeting by ${Math.ceil(overlapMin)} minutes so it ends before "${conflictingEvent.title}" starts`;
+    }
+    if (newStart >= exStart && newEnd > exEnd) {
+      return `Start after "${conflictingEvent.title}" ends at ${new Date(exEnd).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    }
+    return 'Reschedule to a different time, or check if the conflicting event can be moved';
   }
 
   /**

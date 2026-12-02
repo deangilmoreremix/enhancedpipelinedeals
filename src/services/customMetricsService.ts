@@ -286,24 +286,23 @@ export class CustomMetricsService {
   ): Promise<MetricValue[]> {
     try {
       const supabase = getSupabaseService();
-      // This would query metric_values table
-      // For now, return mock data
-      const trend: MetricValue[] = [];
-      const now = new Date();
+      const since = new Date(Date.now() - days * 86_400_000).toISOString();
+      const { data, error } = await (supabase as any)
+        .from('metric_values')
+        .select('metric_id, value, timestamp, period')
+        .eq('metric_id', metricId)
+        .eq('period', period)
+        .gte('timestamp', since)
+        .order('timestamp', { ascending: true });
+      if (error) throw error;
 
-      for (let i = days - 1; i >= 0; i--) {
-        const date = new Date(now);
-        date.setDate(date.getDate() - i);
-
-        trend.push({
-          metricId,
-          value: Math.random() * 100, // Mock value
-          timestamp: date,
-          period
-        });
-      }
-
-      return trend;
+      // Real recorded values only — no synthetic data
+      return (data || []).map((r: any) => ({
+        metricId: r.metric_id,
+        value: Number(r.value),
+        timestamp: new Date(r.timestamp),
+        period: r.period,
+      }));
     } catch (error) {
       console.error('Error fetching metric trend:', error);
       return [];

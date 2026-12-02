@@ -224,7 +224,7 @@ export const ImageUpload: React.FC<ImageUploadProps> = ({
                 </div>
               )}
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {uploadProgress ? `${uploadProgress.percentage}% ${uploadProgress.status === 'processing' ? '- GPT-5 optimizing...' : ''}` : ''}
+                {uploadProgress ? `${uploadProgress.percentage}% ${uploadProgress.status === 'processing' ? '- optimizing...' : ''}` : ''}
               </p>
             </div>
           ) : displayImageUrl ? (

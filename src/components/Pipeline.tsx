@@ -22,7 +22,6 @@ const DealCalendarView = React.lazy(() => import('./DealCalendarView').then(modu
 const DealTimelineView = React.lazy(() => import('./DealTimelineView').then(module => ({ default: module.DealTimelineView })));
 const DealDashboardView = React.lazy(() => import('./DealDashboardView').then(module => ({ default: module.DealDashboardView })));
 import { getSupabaseService } from '../services/supabaseService';
-import { getOpenAIFunctionService } from '../services/openaiFunctionCallingService';
 import { Contact } from '../types/contact';
 import { Deal } from '../types';
 import { Tooltip } from './ui/Tooltip';
@@ -59,6 +58,9 @@ import { useBoardFilters } from '../hooks/useBoardFilters';
 import { BoardViewType, presetForSorting, useBoardViewStore } from '../store/boardViewStore';
 import { isFeatureEnabled } from '../services/featureFlagService';
 import { initialsAvatar } from '../utils/avatar';
+import * as aiFeatures from '../services/aiFeatures';
+import { aiErrorMessage, dealSnapshot } from '../services/dealAssistantService';
+import { generateCompanyLogo } from '../services/imageService';
 import { BTN, BTN_ICON, CONTROL } from './ui/buttonStyles';
 
 type DealViewType = BoardViewType;
@@ -120,8 +122,6 @@ const Pipeline: React.FC = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState<{current: number, total: number} | null>(null);
   const [aiResults, setAiResults] = useState<{success: number, failed: number} | null>(null);
-   const [openAIFunctionCalling, setOpenAIFunctionCalling] = useState<string[]>([]);
-   const [openAIResults, setOpenAIResults] = useState<{[key: string]: any}>({});
 
    // Twenty CRM enhanced features states
    const [twentyFeaturesEnabled, setTwentyFeaturesEnabled] = useState({
@@ -138,7 +138,6 @@ const Pipeline: React.FC = () => {
   const { handleDealStageChange: updateGamification, handleDealValueChange: updateGamificationValue } = useGamificationUpdates();
 
   // OpenAI Function Calling service
-  const openAIFunctionService = getOpenAIFunctionService();
 
   // Load deals + stages through the store on mount
   useEffect(() => {
@@ -254,95 +253,35 @@ const Pipeline: React.FC = () => {
     const deal = deals[dealId];
     if (!deal) return;
 
-    // Open the deal detail modal immediately; the AI enhancement runs in the background
-    // (awaiting it first made opening a deal wait for a network round trip, or hang when the gateway is down).
+    // Opening a deal must be free: no model call, no writes. AI runs only from explicit actions
+    // (Analyze on the card, the AI Toolkit / Assistant tabs).
     setSelectedDealId(dealId);
-    void handleOpenAIFunctionCall(deal, 'card-click');
   };
 
+  /**
+   * Card "Analyze": a real Responses API analysis (win prediction + risk assessment, run in parallel on the server).
+   * Sets the deal's AI score and appends the findings to its notes. The probability field is NOT changed: the model's
+   * suggestion is shown in the note and can be applied from the AI Toolkit tab.
+   */
   const handleAIResearch = async (deal: Deal): Promise<boolean> => {
     setAiResearching(prev => [...prev, deal.id]);
-
     try {
-      // Simulate AI research
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
-      // Update deal with AI insights
-      await handleDealUpdate(deal.id, {
-        probability: Math.min(deal.probability + 15, 95),
-        notes: deal.notes ?
-          `${deal.notes}\n\nAI Research: Company shows strong growth indicators and budget availability.` :
-          'AI Research: Company shows strong growth indicators and budget availability.'
-      });
-
-      setAiResearching(prev => prev.filter(id => id !== deal.id));
+      const ref = { dealId: deal.id, record: dealSnapshot(deal) };
+      const [prediction, risk] = await Promise.all([aiFeatures.predictDeal(ref), aiFeatures.assessDealRisk(ref)]);
+      const insights = [
+        `Predicted ${prediction.predicted_outcome} (${Math.round(prediction.win_probability)}% win, confidence ${Math.round(prediction.confidence)}%): ${prediction.reasoning}`,
+        ...prediction.factors.slice(0, 3).map(f => `${f.impact === 'negative' ? 'Risk' : 'Signal'}: ${f.factor} - ${f.evidence}`),
+        `Risk ${Math.round(risk.risk_score)}/100: ${risk.reason}`,
+        `Next action: ${risk.next_action}`,
+      ];
+      await useDealStore.getState().updateDealAIScore(deal.id, Math.round(prediction.win_probability), insights);
       return true;
     } catch (error) {
-      console.error('AI research failed:', error);
-      setAiResearching(prev => prev.filter(id => id !== deal.id));
+      console.error('AI analysis failed:', error);
+      showExportMessage(`AI analysis failed: ${aiErrorMessage(error)}`);
       return false;
-    }
-  };
-
-  const handleOpenAIFunctionCall = async (deal: Deal, action: string): Promise<void> => {
-    if (!openAIFunctionService.isReady()) {
-      console.warn('OpenAI Function Calling service not ready');
-      return;
-    }
-
-    setOpenAIFunctionCalling(prev => [...prev, deal.id]);
-
-    try {
-      const context = {
-        entityType: 'deal' as const,
-        action,
-        componentId: 'pipeline-deal-card',
-        userId: 'user-1', // This would come from auth context
-        timestamp: Date.now()
-      };
-
-      const result = await openAIFunctionService.enhanceExistingInteraction(
-        action,
-        context,
-        {
-          id: deal.id,
-          name: deal.title,
-          company: deal.company,
-          value: deal.value,
-          stage: deal.stage,
-          probability: deal.probability,
-          contact: deal.contact,
-          notes: deal.notes
-        }
-      );
-
-      if (result.enhanced && result.result) {
-        // Store the result for display
-        setOpenAIResults(prev => ({
-          ...prev,
-          [deal.id]: {
-            functionCalled: result.functionCalled,
-            result: result.result,
-            timestamp: Date.now()
-          }
-        }));
-
-        // Apply insights to the deal if applicable
-        if (result.functionCalled === 'comprehensive_deal_analysis' && result.result.insights) {
-          const insights = result.result.insights.join('. ');
-          await handleDealUpdate(deal.id, {
-            notes: deal.notes ?
-              `${deal.notes}\n\nAI Analysis: ${insights}` :
-              `AI Analysis: ${insights}`
-          });
-        }
-      }
-
-      console.log('OpenAI Function Call Result:', result);
-    } catch (error) {
-      console.error('OpenAI Function Calling failed:', error);
     } finally {
-      setOpenAIFunctionCalling(prev => prev.filter(id => id !== deal.id));
+      setAiResearching(prev => prev.filter(id => id !== deal.id));
     }
   };
 
@@ -871,18 +810,21 @@ const Pipeline: React.FC = () => {
                 try { await useDealStore.getState().toggleFavorite(d.id); } catch (err) { toastFailure(err, 'edit', 'deal', 'Could not update favorite'); }
               }}
               onFindNewImage={async (d) => {
-                // Simulate finding new image
-                const newSeed = Date.now().toString();
-                const newAvatar = initialsAvatar(newSeed);
-                await handleDealUpdate(d.id, { companyAvatar: newAvatar });
+                // OpenAI Images API (server-side, stored in Supabase Storage); falls back to a local initials avatar
+                let avatar: string;
+                try {
+                  avatar = (await generateCompanyLogo({ id: d.companyId, name: d.company })).url;
+                } catch (err) {
+                  console.warn('Logo generation unavailable, using initials avatar:', err);
+                  avatar = initialsAvatar(`${d.company}-${Date.now()}`);
+                }
+                await handleDealUpdate(d.id, { companyAvatar: avatar });
               }}
               onEdit={(d) => {
                 // For now, just open the deal detail modal for editing
                 setSelectedDealId(d.id);
               }}
               onDelete={handleDealDelete}
-              isOpenAIFunctionCalling={openAIFunctionCalling.includes(deal.id)}
-              openAIResult={openAIResults[deal.id]}
             />
           )}
         />

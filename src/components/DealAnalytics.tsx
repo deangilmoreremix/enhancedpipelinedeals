@@ -29,6 +29,7 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { Deal } from '../types';
+import { monthlyTrend, pctChange, monthIndex } from '../services/pipelineTrend';
 import { useStageMeta } from '../utils/stageUtils';
 import { sortedStages, stageHex, stageKeysWhere } from '../utils/stageMeta';
 
@@ -40,7 +41,8 @@ interface DealAnalyticsProps {
 interface KPIMetric {
   title: string;
   value: string;
-  change: number;
+  /** Month-over-month % change, or null when there is no previous month to compare with. */
+  change: number | null;
   changeType: 'increase' | 'decrease';
   icon: React.ComponentType<{ className?: string }>;
   description: string;
@@ -72,39 +74,32 @@ const DealAnalytics: React.FC<DealAnalyticsProps> = ({ deals, contacts = [] }) =
     const totalContacts = contacts?.length || 0;
     const avgDealSize = wonDeals > 0 ? totalRevenue / wonDeals : 0;
     
+    // Month-over-month deltas computed from real data (current vs previous calendar month)
+    const curK = monthIndex(new Date());
+    const inMonth = (x: Date | string | undefined, k: number) => !!x && monthIndex(new Date(x)) === k;
+    const wonIn = (k: number) => dealsArray.filter(d => wonKeys.has(d.stage) && inMonth(d.updatedAt ?? d.createdAt, k));
+    const createdIn = (k: number) => dealsArray.filter(d => inMonth(d.createdAt, k));
+    const rate = (k: number) => {
+      const c = createdIn(k);
+      return c.length ? (c.filter(d => wonKeys.has(d.stage)).length / c.length) * 100 : 0;
+    };
+    const avg = (k: number) => {
+      const w = wonIn(k);
+      return w.length ? w.reduce((n, d) => n + d.value, 0) / w.length : 0;
+    };
+    const contactsIn = (k: number) => (contacts ?? []).filter(c => inMonth(c?.createdAt, k)).length;
+    const sumWon = (k: number) => wonIn(k).reduce((n, d) => n + d.value, 0);
+    const kind = (c: number | null): 'increase' | 'decrease' => ((c ?? 0) >= 0 ? 'increase' : 'decrease');
+    const revC = pctChange(sumWon(curK), sumWon(curK - 1));
+    const convC = pctChange(rate(curK), rate(curK - 1));
+    const conC = pctChange(contactsIn(curK), contactsIn(curK - 1));
+    const avgC = pctChange(avg(curK), avg(curK - 1));
+
     return [
-      {
-        title: 'Total Revenue',
-        value: `$${(totalRevenue / 1000).toFixed(1)}k`,
-        change: 12.5,
-        changeType: 'increase',
-        icon: DollarSign,
-        description: 'Revenue from closed deals'
-      },
-      {
-        title: 'Conversion Rate',
-        value: `${conversionRate.toFixed(1)}%`,
-        change: 8.2,
-        changeType: 'increase',
-        icon: Target,
-        description: 'Deals won vs total deals'
-      },
-      {
-        title: 'Total Contacts',
-        value: totalContacts.toString(),
-        change: 15.3,
-        changeType: 'increase',
-        icon: Users,
-        description: 'Active contacts in pipeline'
-      },
-      {
-        title: 'Avg Deal Size',
-        value: `$${(avgDealSize / 1000).toFixed(1)}k`,
-        change: -2.1,
-        changeType: 'decrease',
-        icon: TrendingUp,
-        description: 'Average revenue per deal'
-      }
+      { title: 'Total Revenue', value: `$${(totalRevenue / 1000).toFixed(1)}k`, change: revC, changeType: kind(revC), icon: DollarSign, description: 'Revenue from closed deals' },
+      { title: 'Conversion Rate', value: `${conversionRate.toFixed(1)}%`, change: convC, changeType: kind(convC), icon: Target, description: 'Deals won vs total deals' },
+      { title: 'Total Contacts', value: totalContacts.toString(), change: conC, changeType: kind(conC), icon: Users, description: 'Active contacts in pipeline' },
+      { title: 'Avg Deal Size', value: `$${(avgDealSize / 1000).toFixed(1)}k`, change: avgC, changeType: kind(avgC), icon: TrendingUp, description: 'Average revenue per deal' },
     ];
   };
 
@@ -137,20 +132,11 @@ const DealAnalytics: React.FC<DealAnalyticsProps> = ({ deals, contacts = [] }) =
     color: stageHex(st.color)
   }));
 
-  // Generate trend data for chart
-  const generateTrendData = () => {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
-    const totalValue = Object.values(deals).reduce((sum, deal) => sum + deal.value, 0);
-    
-    return months.map((month, index) => ({
-      month,
-      revenue: Math.floor(totalValue * (0.7 + Math.random() * 0.6) / 6),
-      deals: Math.floor(Object.keys(deals).length * (0.8 + Math.random() * 0.4) / 6),
-      pipeline: Math.floor(sumKeys(stageData.stageValues, openStageList.map(st => st.key)) * (0.6 + Math.random() * 0.8) / 6)
-    }));
-  };
-
-  const trendData = generateTrendData();
+  // Real last-6-months aggregation of the user's deals (no synthetic data)
+  const trendData = useMemo(
+    () => monthlyTrend(Object.values(deals || {}), wonKeys, lostKeys),
+    [deals, wonKeys, lostKeys],
+  );
   const kpiMetrics = calculateKPIs();
 
   // Calculate value by status
@@ -196,17 +182,19 @@ const DealAnalytics: React.FC<DealAnalyticsProps> = ({ deals, contacts = [] }) =
       {/* KPI Metrics Dashboard */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {kpiMetrics.map((metric, index) => (
-          <CustomTooltip key={index} content={`${metric.title}: ${metric.description}. ${metric.changeType === 'increase' ? 'Up' : 'Down'} ${Math.abs(metric.change)}% from last period`} position="bottom">
+          <CustomTooltip key={index} content={metric.change === null ? `${metric.title}: ${metric.description}. No previous month to compare with` : `${metric.title}: ${metric.description}. ${metric.changeType === 'increase' ? 'Up' : 'Down'} ${Math.abs(metric.change)}% from last month`} position="bottom">
             <div className="relative overflow-hidden bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4">
               <div className="flex items-center justify-between mb-3">
                   <metric.icon className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-                <span className={`text-xs px-2 py-1 rounded-full font-medium ${
-                  metric.changeType === 'increase'
-                    ? 'bg-green-100 text-green-800'
-                    : 'bg-red-100 text-red-800'
-                }`}>
-                  {metric.changeType === 'increase' ? '+' : ''}{metric.change}%
-                </span>
+                {metric.change !== null && (
+                  <span className={`text-xs px-2 py-1 rounded-full font-medium ${
+                    metric.changeType === 'increase'
+                      ? 'bg-green-100 text-green-800'
+                      : 'bg-red-100 text-red-800'
+                  }`}>
+                    {metric.changeType === 'increase' ? '+' : ''}{metric.change}%
+                  </span>
+                )}
               </div>
               <div className="space-y-1">
                 <p className="text-2xl font-bold text-gray-900 dark:text-white">{metric.value}</p>

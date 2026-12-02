@@ -24,7 +24,16 @@ export type AITask =
   | 'cta'
   | 'deal_risk'
   | 'playbooks'
-  | 'video_script';
+  | 'video_script'
+  | 'deal_assistant'
+  | 'deal_goals'
+  | 'workspace_chat'
+  | 'email_sentiment'
+  | 'email_summary'
+  | 'agent_chat'
+  | 'deal_predict'
+  | 'deal_strategy'
+  | 'call_script';
 
 export interface AIToolCall {
   call_id: string;

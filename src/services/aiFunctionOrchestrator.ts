@@ -84,6 +84,15 @@ interface RateLimitEntry {
   resetTime: number;
 }
 
+/** Loads the caller's own contact / deal row (RLS applies) so a model-supplied id resolves to real data. */
+async function loadServerRecord(kind: 'contact' | 'deal', id: string): Promise<Record<string, any>> {
+  const { supabase } = await import('../lib/core/supabaseClient');
+  const { data, error } = await supabase.from(kind === 'contact' ? 'contacts' : 'deals').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(`Could not load ${kind} ${id}: ${error.message}`);
+  if (!data) throw new Error(`${kind} ${id} not found or not permitted`);
+  return data as Record<string, any>;
+}
+
 class RateLimiter {
   private limits = new Map<string, RateLimitEntry>();
   private windowMs: number;
@@ -181,7 +190,10 @@ class AIFunctionOrchestrator {
             const aiService = getEnhancedIntelligentAI();
 
             // Get contact data (this would come from context or parameters)
-            const contactData = params.contactData || {};
+            let contactData = params.contactData || {};
+            if (!Object.keys(contactData).length && params.contactId) {
+              contactData = await loadServerRecord('contact', params.contactId);
+            }
 
             const result = await aiService.analyzeContact(contactData, 'quality');
 
@@ -206,7 +218,7 @@ class AIFunctionOrchestrator {
       },
       requiresConfirmation: false,
       fallbackBehavior: 'basic',
-      estimatedDuration: 3000,
+      estimatedDuration: 60000,
       cacheable: true,
       priority: 'high'
     });
@@ -250,7 +262,10 @@ class AIFunctionOrchestrator {
             const { getCitationService } = await import('./citationService');
             const citationService = getCitationService();
 
-            const contactData = params.contactData || {};
+            let contactData = params.contactData || {};
+            if (!Object.keys(contactData).length && params.contactId) {
+              contactData = await loadServerRecord('contact', params.contactId);
+            }
             const searchQuery = `${contactData.name} ${contactData.company} ${contactData.title}`;
 
             const searchResults = await webSearch.searchWithCitation(searchQuery, {
@@ -288,7 +303,7 @@ class AIFunctionOrchestrator {
       },
       requiresConfirmation: false,
       fallbackBehavior: 'skip',
-      estimatedDuration: 5000,
+      estimatedDuration: 60000,
       cacheable: true,
       priority: 'medium'
     });
@@ -328,7 +343,10 @@ class AIFunctionOrchestrator {
             const { getEnhancedIntelligentAI } = await import('./enhancedIntelligentAIService');
             const aiService = getEnhancedIntelligentAI();
 
-            const dealData = params.dealData || {};
+            let dealData = params.dealData || {};
+            if (!Object.keys(dealData).length && params.dealId) {
+              dealData = await loadServerRecord('deal', params.dealId);
+            }
             const result = await aiService.generateDealSummary(dealData, 'quality');
 
             return {
@@ -357,7 +375,7 @@ class AIFunctionOrchestrator {
       },
       requiresConfirmation: false,
       fallbackBehavior: 'basic',
-      estimatedDuration: 4000,
+      estimatedDuration: 60000,
       cacheable: true,
       priority: 'high'
     });
@@ -399,7 +417,10 @@ class AIFunctionOrchestrator {
             const { getEnhancedIntelligentAI } = await import('./enhancedIntelligentAIService');
             const aiService = getEnhancedIntelligentAI();
 
-            const contactData = params.contactData || {};
+            let contactData = params.contactData || {};
+            if (!Object.keys(contactData).length && params.contactId) {
+              contactData = await loadServerRecord('contact', params.contactId);
+            }
             const emailContent = await aiService.generateEmail(contactData, params.context, 'quality');
 
             return {
@@ -431,10 +452,111 @@ class AIFunctionOrchestrator {
       },
       requiresConfirmation: false,
       fallbackBehavior: 'basic',
-      estimatedDuration: 2000,
+      estimatedDuration: 60000,
       cacheable: false, // Emails should be fresh
       priority: 'high'
     });
+
+    this.registerServerBackedFunctions();
+  }
+
+  /**
+   * Functions the model can call that run entirely on the server gateway (Responses API). The gateway loads the
+   * contact / deal rows itself (as the caller, RLS applies) from the ids, so nothing depends on client-supplied data.
+   */
+  private registerServerBackedFunctions(): void {
+    const idParam = (name: string, description: string): FunctionParameter => ({ name, type: 'string', description, required: true });
+    const serverFn = (
+      name: string,
+      description: string,
+      category: AIFunction['category'],
+      parameters: FunctionParameter[],
+      task: string,
+      build: (p: Record<string, any>) => Record<string, any>,
+      shape: (r: any) => any = (r) => r.data
+    ) =>
+      this.registerFunction({
+        name,
+        description,
+        category,
+        parameters,
+        handler: {
+          execute: async (params) => {
+            const startTime = Date.now();
+            try {
+              const { callAI } = await import('./aiClient');
+              const r = await callAI(task, build(params));
+              return {
+                success: true,
+                data: shape(r),
+                metadata: { executionTime: Date.now() - startTime, citations: r.citations, confidence: 0.8 },
+              };
+            } catch (error) {
+              return {
+                success: false,
+                error: error instanceof Error ? error.message : `${name} failed`,
+                metadata: { executionTime: Date.now() - startTime },
+              };
+            }
+          },
+        },
+        requiresConfirmation: false,
+        fallbackBehavior: 'basic',
+        estimatedDuration: 60000,
+        cacheable: false,
+        priority: 'medium',
+      });
+
+    serverFn(
+      'predict_deal_outcome',
+      'Predict deal win/loss probability with reasoning',
+      'deal',
+      [idParam('dealId', 'Deal to predict outcome for')],
+      'deal_predict',
+      (p) => ({ dealId: p.dealId, input: `Time horizon: ${p.timeHorizon || '1month'}. Include confidence: ${p.confidenceLevel !== false}. Include factors: ${p.includeFactors !== false}.` })
+    );
+    serverFn(
+      'optimize_deal_strategy',
+      'Generate optimized deal strategy and next steps',
+      'deal',
+      [idParam('dealId', 'Deal to optimize')],
+      'deal_strategy',
+      (p) => ({ dealId: p.dealId, input: `Current stage: ${p.currentStage || 'unspecified'}. Time constraint: ${p.timeConstraint || 'normal'}. Risk tolerance: ${p.riskTolerance || 'medium'}.` })
+    );
+    serverFn(
+      'generate_call_script',
+      'Create AI-powered call scripts for different scenarios',
+      'communication',
+      [idParam('contactId', 'Contact for the call')],
+      'call_script',
+      (p) => ({
+        contactId: p.contactId,
+        input: `Call purpose: ${p.callPurpose || 'followup'}. Length: ${p.callLength || 'normal'}. Include objection handling: ${p.includeObjectionHandling !== false}. Key points: ${(p.keyPoints || []).join('; ') || 'none'}.`,
+      })
+    );
+    serverFn(
+      'generate_agent_response',
+      'Conversational reply from a CRM AI agent',
+      'system',
+      [{ name: 'userMessage', type: 'string', description: 'Latest user message', required: true }],
+      'agent_chat',
+      (p) => ({
+        messages: ((): Array<{ role: string; content: string }> => {
+          const history = (Array.isArray(p.messages) ? p.messages : [])
+            .slice(-10)
+            .filter((m: any) => m?.content)
+            .map((m: any) => ({ role: m.role === 'agent' ? 'assistant' : 'user', content: String(m.content) }));
+          const last = history[history.length - 1];
+          // the framework already appended the latest user message to the history; add it only when missing
+          return last?.role === 'user' && last.content === String(p.userMessage)
+            ? history
+            : [...history, { role: 'user', content: String(p.userMessage) }];
+        })(),
+        context: { agentPersonality: p.agentPersonality, agentCapabilities: p.agentCapabilities, record: p.context },
+        contactId: p.context?.contactId,
+        dealId: p.context?.dealId,
+      })
+    );
   }
 
   registerFunction(func: AIFunction): void {

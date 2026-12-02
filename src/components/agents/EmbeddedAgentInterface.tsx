@@ -20,6 +20,7 @@ import {
   Zap
 } from 'lucide-react';
 import { getAgentFramework } from '../../services/agentFramework';
+import { supabase } from '../../lib/core/supabaseClient';
 import { AIAgent, AgentType } from '../../types/agent';
 import { ModernButton } from '../ui/ModernButton';
 
@@ -47,6 +48,8 @@ export const EmbeddedAgentInterface: React.FC<EmbeddedAgentInterfaceProps> = ({
   const [message, setMessage] = useState('');
   const [recommendedAgents, setRecommendedAgents] = useState<RecommendedAgent[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [chat, setChat] = useState<Array<{ role: 'user' | 'agent'; content: string }>>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
 
   const agentFramework = getAgentFramework();
 
@@ -143,16 +146,28 @@ export const EmbeddedAgentInterface: React.FC<EmbeddedAgentInterfaceProps> = ({
   const handleSendMessage = async () => {
     if (!selectedAgent || !message.trim()) return;
 
+    const text = message.trim();
     setIsLoading(true);
+    setMessage('');
+    setChat((c) => [...c, { role: 'user', content: text }]);
     try {
-      // In a real implementation, this would send the message to the agent
-      // For now, we'll simulate a response
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // Clear message after sending
-      setMessage('');
+      // Server-side Responses API call (gateway task `agent_chat`) via the agent framework.
+      let convId = conversationId;
+      if (!convId) {
+        const { data } = await supabase.auth.getUser();
+        const conv = await agentFramework.startConversation(selectedAgent.id, data.user?.id || 'anonymous');
+        convId = conv.id;
+        setConversationId(convId);
+      }
+      const { data: u } = await supabase.auth.getUser();
+      const reply = await agentFramework.sendMessage(convId, text, u.user?.id || 'anonymous', {
+        contactId: contextType === 'contact' ? contextData?.id : contextData?.contactId,
+        dealId: contextType === 'deal' ? contextData?.id : contextData?.dealId,
+      });
+      setChat((c) => [...c, { role: 'agent', content: reply.response }]);
     } catch (error) {
       console.error('Failed to send message:', error);
+      setChat((c) => [...c, { role: 'agent', content: 'Sorry, I could not reach the AI service. Please try again.' }]);
     } finally {
       setIsLoading(false);
     }
@@ -265,6 +280,15 @@ export const EmbeddedAgentInterface: React.FC<EmbeddedAgentInterfaceProps> = ({
                     </div>
 
                     <div className="space-y-2">
+                      {chat.length > 0 && (
+                      <div className="max-h-48 overflow-y-auto space-y-2" aria-live="polite">
+                        {chat.map((m, i) => (
+                          <div key={i} className={m.role === 'user' ? 'text-right' : 'text-left'}>
+                            <span className={`inline-block px-3 py-2 rounded-lg text-sm whitespace-pre-wrap ${m.role === 'user' ? 'bg-blue-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'}`}>{m.content}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                       <div className="flex space-x-2">
                         <input
                           type="text"
@@ -369,7 +393,16 @@ export const EmbeddedAgentInterface: React.FC<EmbeddedAgentInterfaceProps> = ({
                   </p>
                 </div>
 
-                <div className="flex space-x-2">
+                {chat.length > 0 && (
+                      <div className="max-h-48 overflow-y-auto space-y-2" aria-live="polite">
+                        {chat.map((m, i) => (
+                          <div key={i} className={m.role === 'user' ? 'text-right' : 'text-left'}>
+                            <span className={`inline-block px-3 py-2 rounded-lg text-sm whitespace-pre-wrap ${m.role === 'user' ? 'bg-blue-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white'}`}>{m.content}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+<div className="flex space-x-2">
                   <input
                     type="text"
                     value={message}

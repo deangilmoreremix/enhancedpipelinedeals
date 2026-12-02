@@ -307,7 +307,8 @@ class AgentFramework {
   async sendMessage(
     conversationId: string,
     message: string,
-    userId: string
+    userId: string,
+    record?: { contactId?: string; dealId?: string }
   ): Promise<AgentChatResponse> {
     const context = this.conversationContexts.get(conversationId);
     if (!context) {
@@ -332,6 +333,7 @@ class AgentFramework {
 
     // Process with AI
     const startTime = Date.now();
+    if (record) context.context = { ...context.context, ...Object.fromEntries(Object.entries(record).filter(([, v]) => v)) };
     const response = await this.generateAgentResponse(agent, context, message);
 
     // Add agent response

@@ -97,8 +97,16 @@ export class EmailThreadingService {
 
     if (request.bodyText) {
       try {
-        sentimentAnalysis = await this.analyzeEmailSentiment(request.bodyText);
-        aiSummary = await this.generateEmailSummary(request);
+        [sentimentAnalysis, aiSummary] = await Promise.all([
+          this.analyzeEmailSentiment(request.bodyText).catch((error) => {
+            logger.warn('Email sentiment analysis failed', { error, messageId: request.messageId });
+            return undefined;
+          }),
+          this.generateEmailSummary(request).catch((error) => {
+            logger.warn('Email summary failed', { error, messageId: request.messageId });
+            return undefined;
+          }),
+        ]);
       } catch (error) {
         logger.warn('Failed to analyze email content', { error, messageId: request.messageId });
       }
@@ -445,28 +453,32 @@ export class EmailThreadingService {
   }
 
   /**
-   * Analyze email sentiment using AI
+   * Analyze email sentiment through the server-side Responses API gateway (task `email_sentiment`).
+   * Errors propagate: the caller (processIncomingEmail) skips the AI fields instead of storing fake numbers.
    */
   private static async analyzeEmailSentiment(text: string): Promise<SentimentAnalysis> {
-    // This would integrate with an AI service like OpenAI or Google Cloud Natural Language
-    // For now, return a mock analysis
-    const score = Math.random() * 2 - 1; // -1 to 1
-    const magnitude = Math.abs(score) + Math.random() * 0.5;
-
+    const { callAI } = await import('./aiClient');
+    const r = await callAI<{ score: number; magnitude: number; entities: Array<{ name: string; type: string }> }>('email_sentiment', {
+      input: text.slice(0, 8000),
+    });
+    if (!r.data) throw new Error('Empty sentiment response');
     return {
-      score,
-      magnitude,
-      entities: [] // Would extract named entities
+      score: Math.max(-1, Math.min(1, Number(r.data.score) || 0)),
+      magnitude: Math.max(0, Number(r.data.magnitude) || 0),
+      entities: (r.data.entities ?? []).map((e) => e.name),
     };
   }
 
   /**
-   * Generate AI summary of email
+   * Generate a short AI summary of the email (gateway task `email_summary`).
    */
   private static async generateEmailSummary(email: CreateEmailRequest): Promise<string> {
-    // This would use AI to generate a summary
-    // For now, return a placeholder
-    return `Email from ${email.fromEmail} regarding ${email.subject}`;
+    const { callAI } = await import('./aiClient');
+    const r = await callAI<{ summary: string; action_items: string[] }>('email_summary', {
+      input: `From: ${email.fromEmail}\nSubject: ${email.subject}\n\n${(email.bodyText || '').slice(0, 8000)}`,
+    });
+    if (!r.data?.summary) throw new Error('Empty summary response');
+    return r.data.summary;
   }
 
   /**

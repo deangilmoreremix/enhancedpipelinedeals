@@ -208,6 +208,75 @@ confidence is 0-100 for identity match + data reliability.`,
       }),
     },
   },
+  email_sentiment: {
+    tier: 'fast',
+    system: `${BASE} Analyze the sentiment of the email text. score is -1 (very negative) to 1 (very positive), magnitude is 0 (flat) to 2 (emotionally strong). entities are the people, companies, products and dates actually mentioned.`,
+    schema: {
+      name: 'email_sentiment',
+      schema: obj({
+        score: num,
+        magnitude: num,
+        entities: { type: 'array', items: obj({ name: str, type: { type: 'string', enum: ['person', 'company', 'product', 'date', 'other'] } }) },
+      }),
+    },
+  },
+  email_summary: {
+    tier: 'fast',
+    system: `${BASE} Summarize the email in one or two sentences, then list any explicit action items or questions asked of the recipient.`,
+    schema: { name: 'email_summary', schema: obj({ summary: str, action_items: strArr }) },
+  },
+  agent_chat: {
+    tier: 'default',
+    system: `${BASE} You are an AI sales agent inside the CRM. CONTEXT (JSON) holds your name, personality, capabilities, the recent conversation and the record the user is looking at. Stay in character, answer the user's latest message concisely and ground statements in CONTEXT. You never change data yourself: propose follow-ups as "actions" (max 3, each a short imperative with a type of task, email, call or note). confidence is 0-1.`,
+    schema: {
+      name: 'agent_chat',
+      schema: obj({
+        response: str,
+        actions: { type: 'array', items: obj({ type: { type: 'string', enum: ['task', 'email', 'call', 'note'] }, description: str }) },
+        confidence: num,
+      }),
+    },
+  },
+  deal_predict: {
+    tier: 'deep',
+    system: `${BASE} Predict the outcome of the deal in CONTEXT for the requested time horizon. win_probability is 0-100, confidence 0-100. List the factors that push the outcome up or down, each grounded in the data.`,
+    schema: {
+      name: 'deal_prediction',
+      schema: obj({
+        win_probability: num,
+        confidence: num,
+        predicted_outcome: { type: 'string', enum: ['win', 'loss', 'stalled'] },
+        factors: { type: 'array', items: obj({ factor: str, impact: { type: 'string', enum: ['positive', 'negative', 'neutral'] }, evidence: str }) },
+        reasoning: str,
+      }),
+    },
+  },
+  deal_strategy: {
+    tier: 'deep',
+    system: `${BASE} Produce an optimized strategy to move the deal in CONTEXT forward given the stated stage, time constraint and risk tolerance. Give prioritized steps with owners' actions and timing, plus the main risks and how to mitigate them.`,
+    schema: {
+      name: 'deal_strategy',
+      schema: obj({
+        summary: str,
+        steps: { type: 'array', items: obj({ priority: num, action: str, timing: str, rationale: str }) },
+        risks: { type: 'array', items: obj({ risk: str, mitigation: str }) },
+      }),
+    },
+  },
+  call_script: {
+    tier: 'default',
+    system: `${BASE} Write a call script for the stated purpose and length, tailored to the contact in CONTEXT: opening, discovery questions, key talking points, a close, and (when requested) objection handling. Use only facts from CONTEXT.`,
+    schema: {
+      name: 'call_script',
+      schema: obj({
+        opening: str,
+        discovery_questions: strArr,
+        talking_points: strArr,
+        objection_handling: { type: 'array', items: obj({ objection: str, response: str }) },
+        closing: str,
+      }),
+    },
+  },
   // Read-only workspace assistant: server-side read tools through the caller's RLS client, proposals the user must Apply (see _workspaceChat.ts).
   workspace_chat: { tier: 'default', system: WORKSPACE_CHAT_SYSTEM, schema: WORKSPACE_CHAT_SCHEMA },
   deal_goals: {
@@ -250,6 +319,13 @@ const ALIASES: Record<string, string> = {
   'deal-assistant': 'deal_assistant',
   'deal-goals': 'deal_goals',
   'workspace-chat': 'workspace_chat',
+  'email-sentiment': 'email_sentiment',
+  'email-summary': 'email_summary',
+  'agent-chat': 'agent_chat',
+  generate_agent_response: 'agent_chat',
+  predict_deal_outcome: 'deal_predict',
+  optimize_deal_strategy: 'deal_strategy',
+  generate_call_script: 'call_script',
 };
 
 // Client-defined tools: flat Responses function tools only (+ hosted web_search). The client executes them.

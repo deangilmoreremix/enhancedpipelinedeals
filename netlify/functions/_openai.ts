@@ -149,6 +149,14 @@ export async function respond(opts: RespondOptions): Promise<RespondResult> {
     throw new Error(res.error?.message || 'OpenAI response failed');
   }
   const text: string = res.output_text ?? '';
+  // Structured Outputs can end in a safety refusal (`refusal` content part) instead of output_text.
+  if (!text) {
+    const refusal = (res.output ?? [])
+      .filter((i: any) => i.type === 'message')
+      .flatMap((i: any) => i.content ?? [])
+      .find((c: any) => c.type === 'refusal');
+    if (refusal) throw new Error(`The model declined this request: ${refusal.refusal}`);
+  }
   const wantsJSON = Boolean(opts.jsonSchema || opts.jsonObject);
   return {
     text,

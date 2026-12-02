@@ -1,6 +1,6 @@
 import { Contact } from '../types/contact';
 import { AIContactAnalysis } from '../types/contact';
-import { callAI } from './aiClient';
+import { callAI, parseAIJson } from './aiClient';
 import { getModelById } from '../config/aiModels';
 
 interface OpenAIService {
@@ -56,7 +56,7 @@ class RealOpenAIService implements OpenAIService {
       ]);
 
       // Parse JSON response
-      const analysis = JSON.parse(response);
+      const analysis = parseAIJson(response);
       return {
         score: Math.min(100, Math.max(0, analysis.score)),
         insights: analysis.insights || [],
@@ -121,7 +121,7 @@ class RealOpenAIService implements OpenAIService {
         { role: 'user', content: prompt }
       ]);
 
-      return JSON.parse(response);
+      return parseAIJson(response);
     } catch (error) {
       console.error('Failed to get insights:', error);
       return this.generateBasicInsights(contact);
@@ -176,7 +176,7 @@ class RealOpenAIService implements OpenAIService {
         { role: 'user', content: prompt }
       ]);
 
-      return JSON.parse(response);
+      return parseAIJson(response);
     } catch (error) {
       console.error('Failed to suggest next actions:', error);
       return this.generateBasicNextActions(dealData);

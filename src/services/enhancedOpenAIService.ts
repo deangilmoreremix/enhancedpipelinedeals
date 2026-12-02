@@ -6,7 +6,7 @@
 import { Contact } from '../types/contact';
 import { AIContactAnalysis } from '../types/contact';
 import { getAIGatewayService } from './aiGatewayService';
-import { callAI, streamAI } from './aiClient';
+import { callAI, streamAI, parseAIJson } from './aiClient';
 import { getModelById, DEFAULT_MODEL_ID } from '../config/aiModels';
 
 interface OpenAIService {
@@ -115,7 +115,7 @@ class EnhancedOpenAIService implements OpenAIService {
         { maxTokens: 1500, contact }
       );
 
-      const analysis = JSON.parse(response);
+      const analysis = parseAIJson(response);
       return {
         score: Math.min(100, Math.max(0, analysis.score)),
         insights: analysis.insights || [],
@@ -194,8 +194,7 @@ First, provide your reasoning analysis in <analysis> tags, then provide the emai
         selectedModel,
         {
           maxTokens: 1200,
-          temperature: 0.7,
-          response_format: { type: "text" } // Enable structured reasoning
+          temperature: 0.7
         }
       );
 
@@ -267,7 +266,7 @@ First, provide your reasoning analysis in <analysis> tags, then provide the emai
         { maxTokens: 1200 }
       );
 
-      return JSON.parse(response);
+      return parseAIJson(response);
     } catch (error) {
       console.error('Enhanced insights generation failed:', error);
       return this.generateFallbackInsights(contact);
@@ -391,7 +390,7 @@ First, provide your reasoning analysis in <analysis> tags, then provide the emai
         { maxTokens: 1000 }
       );
 
-      return JSON.parse(response);
+      return parseAIJson(response);
     } catch (error) {
       console.error('Enhanced next actions failed:', error);
       return this.generateFallbackNextActions(dealData);
@@ -456,7 +455,7 @@ First, provide your reasoning analysis in <analysis> tags, then provide the emai
         { maxTokens: 1200 }
       );
 
-      return JSON.parse(response);
+      return parseAIJson(response);
     } catch (error) {
       console.error('Psychological profile generation failed:', error);
       return this.generateFallbackProfile(contact);
@@ -528,7 +527,7 @@ Format as structured JSON with clear reasoning paths.`
         }
       );
 
-      return JSON.parse(response);
+      return parseAIJson(response);
     } catch (error) {
       console.error('Advanced detailed score analysis failed:', error);
       return this.generateFallbackScoreAnalysis(contact);
@@ -658,7 +657,7 @@ Begin streaming analysis immediately with initial assessment, then provide progr
         onChunk
       );
 
-      return JSON.parse(response);
+      return parseAIJson(response);
     } catch (error) {
       console.error('Streaming analysis failed:', error);
       return this.generateFallbackAnalysis(contact);

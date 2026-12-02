@@ -162,3 +162,17 @@ export async function streamAI(
   }
   return full;
 }
+
+/**
+ * Tolerant JSON parse for free-text model replies: handles ```json fences and prose around the JSON.
+ * (Tasks with a schema / json_object format already return clean JSON in `data`.)
+ */
+export function parseAIJson<T = any>(text: string): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const m = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+    if (!m) throw new SyntaxError('AI response did not contain JSON');
+    return JSON.parse(m[0]) as T;
+  }
+}

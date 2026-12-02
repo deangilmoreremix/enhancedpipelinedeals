@@ -89,4 +89,12 @@ describe('Responses API helper', () => {
     expect(p.tool_choice).toBe('required');
     expect(p.tools[0].type).toBe('web_search');
   });
+
+  it('surfaces a structured-output refusal instead of returning empty JSON', async () => {
+    create.mockResolvedValue({
+      id: 'r1', model: 'm', status: 'completed', output_text: '',
+      output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'nope' }] }],
+    });
+    await expect(mod.respond({ input: 'x', jsonSchema: { name: 'n', schema: {} } })).rejects.toThrow(/declined.*nope/);
+  });
 });

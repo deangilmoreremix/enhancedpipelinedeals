@@ -253,11 +253,15 @@ const ALIASES: Record<string, string> = {
 };
 
 // Client-defined tools: flat Responses function tools only (+ hosted web_search). The client executes them.
-function clientTools(tools: unknown): any[] | undefined {
+export function clientTools(tools: unknown): any[] | undefined {
   if (!Array.isArray(tools) || !tools.length) return undefined;
   return tools
     .filter((t: any) => t && (t.type === 'web_search' || (t.type === 'function' && typeof t.name === 'string')))
-    .slice(0, 64);
+    .slice(0, 64)
+    // Always send `strict` explicitly. Omitting it makes the API try to normalize the schema to strict and fall back,
+    // so the effective mode is implicit. Callers opt in with `strict: true` (their schema must then list every property
+    // in `required`, use `additionalProperties: false` and give optional fields a null type); the default is non-strict.
+    .map((t: any) => (t.type === 'function' ? { ...t, strict: t.strict === true } : t));
 }
 
 // Optional server-side CRM context: callers may send contactId / dealId and the gateway loads the rows

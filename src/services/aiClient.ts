@@ -76,6 +76,9 @@ export interface AIResult<T = any> {
 export const AI_GATEWAY_URL: string =
   (import.meta as any).env?.VITE_AI_GATEWAY_URL || '/.netlify/functions/ai-gateway';
 
+/** True streaming endpoint (Netlify Functions v2, netlify/functions/ai-stream.ts). The v1 gateway can only buffer. */
+export const AI_STREAM_URL: string = (import.meta as any).env?.VITE_AI_STREAM_URL || '/api/ai/stream';
+
 /** fetch() with the Supabase bearer token attached (for Netlify function calls). */
 export async function authedFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers || {});
@@ -119,16 +122,16 @@ export async function callAI<T = any>(task: AITask | string, opts: AICallOptions
   return body as AIResult<T>;
 }
 
-/** Streams `chat` output. The gateway sends SSE `data: {"delta": "..."}` frames. */
+/** Streams `chat` output from the v2 streaming function as SSE `data: {"delta": "..."}` frames (`{"error"}` on failure). */
 export async function streamAI(
   opts: AICallOptions,
   onDelta: (delta: string) => void,
 ): Promise<string> {
   const { signal, ...payload } = opts;
-  const res = await fetch(AI_GATEWAY_URL, {
+  const res = await fetch(AI_STREAM_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
-    body: JSON.stringify({ task: 'chat', stream: true, ...payload }),
+    body: JSON.stringify(payload),
     signal,
   });
   if (!res.ok) {
@@ -150,12 +153,15 @@ export async function streamAI(
       const line = frame.replace(/^data:\s*/, '').trim();
       if (!line || line === '[DONE]') continue;
       try {
-        const { delta } = JSON.parse(line);
+        const parsed = JSON.parse(line);
+        if (parsed.error) throw new AIGatewayError(parsed.error);
+        const { delta } = parsed;
         if (delta) {
           full += delta;
           onDelta(delta);
         }
-      } catch {
+      } catch (e) {
+        if (e instanceof AIGatewayError) throw e;
         /* ignore malformed frame */
       }
     }

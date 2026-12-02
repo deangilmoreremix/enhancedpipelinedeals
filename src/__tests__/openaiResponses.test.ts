@@ -97,4 +97,41 @@ describe('Responses API helper', () => {
     });
     await expect(mod.respond({ input: 'x', jsonSchema: { name: 'n', schema: {} } })).rejects.toThrow(/declined.*nope/);
   });
+
+  describe('respondStreamEvents', () => {
+    const events = (list: any[]) => (async function* () { for (const e of list) yield e; })();
+    const collect = async (opts: any) => { const out: any[] = []; for await (const e of mod.respondStreamEvents(opts)) out.push(e); return out; };
+
+    it('maps Responses stream events to typed events and requests stream:true', async () => {
+      create.mockResolvedValue(events([
+        { type: 'response.created', response: {} },
+        { type: 'response.reasoning_summary_text.delta', delta: 'thinking' },
+        { type: 'response.web_search_call.searching', item_id: 'ws' },
+        { type: 'response.output_text.delta', delta: 'Hel' },
+        { type: 'response.output_text.delta', delta: 'lo' },
+        { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'c1', name: 'get_time', arguments: '{"tz":"UTC"}' } },
+        { type: 'response.completed', response: { id: 'r1', model: 'm', output_text: 'Hello', usage: { total_tokens: 5 }, output: [{ type: 'web_search_call', action: { sources: [{ url: 'https://a.example', title: 'A' }] } }] } },
+      ]));
+      const out = await collect({ input: 'x', reasoningSummary: true });
+      expect(create.mock.calls[0][0]).toMatchObject({ stream: true, reasoning: { summary: 'auto' } });
+      expect(out.map((e) => e.type)).toEqual(['reasoning', 'status', 'delta', 'delta', 'tool_call', 'completed']);
+      expect(out[1]).toEqual({ type: 'status', tool: 'web_search', status: 'searching' });
+      expect(out[4]).toEqual({ type: 'tool_call', call_id: 'c1', name: 'get_time', arguments: { tz: 'UTC' } });
+      expect(out[5]).toMatchObject({ id: 'r1', text: 'Hello', citations: [{ url: 'https://a.example', title: 'A' }] });
+    });
+
+    it('throws on response.failed and error events', async () => {
+      create.mockResolvedValue(events([{ type: 'response.failed', response: { error: { message: 'bad' } } }]));
+      await expect(collect({ input: 'x' })).rejects.toThrow('bad');
+      create.mockResolvedValue(events([{ type: 'error', message: 'oops' }]));
+      await expect(collect({ input: 'x' })).rejects.toThrow('oops');
+    });
+
+    it('respondStream still yields text deltas only', async () => {
+      create.mockResolvedValue(events([{ type: 'response.output_text.delta', delta: 'a' }, { type: 'response.completed', response: { id: 'r', output: [] } }]));
+      const got: string[] = [];
+      for await (const d of mod.respondStream({ input: 'x' })) got.push(d);
+      expect(got).toEqual(['a']);
+    });
+  });
 });

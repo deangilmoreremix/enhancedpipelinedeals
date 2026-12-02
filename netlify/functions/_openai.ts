@@ -66,6 +66,8 @@ export interface RespondOptions {
   /** Extra output to include, e.g. 'web_search_call.action.sources'. */
   include?: string[];
   store?: boolean;
+  /** Stream reasoning summaries (`reasoning.summary: 'auto'`) as `reasoning` events. */
+  reasoningSummary?: boolean;
   metadata?: Record<string, string>;
 }
 
@@ -169,21 +171,76 @@ export async function respond(opts: RespondOptions): Promise<RespondResult> {
   };
 }
 
+/** Typed events produced from a streaming Responses call. */
+export type StreamEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'reasoning'; text: string }
+  | { type: 'status'; status: string; tool: string }
+  | { type: 'tool_call'; call_id: string; name: string; arguments: unknown }
+  | {
+      type: 'completed';
+      id: string;
+      model: string;
+      text: string;
+      usage?: unknown;
+      citations: Array<{ url: string; title: string | null }>;
+      incomplete?: string;
+    };
+
 /**
- * Streaming Responses call. Yields text deltas; resolves final text when done.
- * Branches on typed events (`response.output_text.delta`, `response.completed`, `error`).
+ * Streaming Responses call as typed events. Branches on the documented stream event types:
+ * `response.output_text.delta`, `response.reasoning_summary_text.delta`, `response.output_item.done` (function_call),
+ * `response.<tool>_call.<status>` (web_search / file_search progress), `response.completed|incomplete|failed`, `error`.
  */
-export async function* respondStream(opts: RespondOptions): AsyncGenerator<string, void, void> {
-  const stream: any = await getClient().responses.create({ ...buildParams(opts), stream: true } as any);
+export async function* respondStreamEvents(opts: RespondOptions): AsyncGenerator<StreamEvent, void, void> {
+  const params = buildParams(opts);
+  if (opts.reasoningSummary) params.reasoning = { ...params.reasoning, summary: 'auto' };
+  const stream: any = await getClient().responses.create({ ...params, stream: true } as any);
   for await (const event of stream) {
-    if (event.type === 'response.output_text.delta') {
-      yield event.delta as string;
-    } else if (event.type === 'error') {
-      throw new Error(event.message || 'OpenAI stream error');
-    } else if (event.type === 'response.failed') {
-      throw new Error(event.response?.error?.message || 'OpenAI response failed');
+    switch (event.type) {
+      case 'response.output_text.delta':
+        yield { type: 'delta', text: event.delta as string };
+        break;
+      case 'response.reasoning_summary_text.delta':
+        yield { type: 'reasoning', text: event.delta as string };
+        break;
+      case 'response.output_item.done':
+        if (event.item?.type === 'function_call') {
+          let args: unknown = {};
+          try { args = JSON.parse(event.item.arguments || '{}'); } catch { /* keep {} */ }
+          yield { type: 'tool_call', call_id: event.item.call_id, name: event.item.name, arguments: args };
+        }
+        break;
+      case 'response.completed':
+      case 'response.incomplete': {
+        const r = event.response ?? {};
+        yield {
+          type: 'completed',
+          id: r.id,
+          model: r.model,
+          text: r.output_text ?? '',
+          usage: r.usage,
+          citations: extractCitations(r.output ?? []),
+          ...(event.type === 'response.incomplete' ? { incomplete: r.incomplete_details?.reason ?? 'incomplete' } : {}),
+        };
+        break;
+      }
+      case 'response.failed':
+        throw new Error(event.response?.error?.message || 'OpenAI response failed');
+      case 'error':
+        throw new Error(event.message || 'OpenAI stream error');
+      default: {
+        // response.web_search_call.searching / .in_progress / .completed, response.file_search_call.*
+        const m = /^response\.(web_search|file_search|code_interpreter)_call\.(\w+)$/.exec(event.type || '');
+        if (m) yield { type: 'status', tool: m[1], status: m[2] };
+      }
     }
   }
+}
+
+/** Text-only view of {@link respondStreamEvents}: yields output_text deltas. */
+export async function* respondStream(opts: RespondOptions): AsyncGenerator<string, void, void> {
+  for await (const ev of respondStreamEvents(opts)) if (ev.type === 'delta') yield ev.text;
 }
 
 export type ToolHandlers = Record<string, (args: any) => Promise<unknown> | unknown>;

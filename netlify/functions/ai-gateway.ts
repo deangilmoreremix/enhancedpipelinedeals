@@ -342,7 +342,7 @@ export function clientTools(tools: unknown): any[] | undefined {
 
 // Optional server-side CRM context: callers may send contactId / dealId and the gateway loads the rows
 // AS THE CALLER (anon key + the caller's JWT, so RLS applies) so prompts are grounded in rows the caller may see.
-async function loadCrmContext(body: Obj, authHeader: string | undefined): Promise<Obj | undefined> {
+export async function loadCrmContext(body: Obj, authHeader: string | undefined): Promise<Obj | undefined> {
   if (!body.contactId && !body.dealId) return undefined;
   const db = userClient(authHeader);
   if (!db) throw new Error('SUPABASE_URL / SUPABASE_ANON_KEY are not configured; CRM context skipped');
@@ -361,7 +361,7 @@ async function loadCrmContext(body: Obj, authHeader: string | undefined): Promis
   return Object.keys(out).length ? out : undefined;
 }
 
-function buildInput(body: Obj): string | any[] {
+export function buildInput(body: Obj): string | any[] {
   if (Array.isArray(body.messages)) return body.messages as any[];
   if (Array.isArray(body.input)) return body.input as any[]; // Responses input items (e.g. function_call_output)
   const parts: string[] = [];

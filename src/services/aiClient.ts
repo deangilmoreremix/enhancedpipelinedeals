@@ -131,10 +131,33 @@ export async function callAI<T = any>(task: AITask | string, opts: AICallOptions
   return body as AIResult<T>;
 }
 
-/** Streams `chat` output from the v2 streaming function as SSE `data: {"delta": "..."}` frames (`{"error"}` on failure). */
+export interface StreamDone {
+  id: string;
+  model: string;
+  usage: unknown;
+  citations: Array<{ url: string; title: string | null }>;
+  incomplete?: string;
+}
+
+export interface StreamHandlers {
+  /** Reasoning summary text (needs `reasoningSummary: true`). */
+  onReasoning?: (delta: string) => void;
+  /** Hosted tool progress, e.g. { tool: 'web_search', status: 'searching' }. */
+  onStatus?: (s: { tool: string; status: string }) => void;
+  /** The model asked for a client function. Run it, then continue with `previousResponseId` + a `function_call_output` input. */
+  onToolCall?: (c: AIToolCall) => void;
+  /** Final frame: response id (for `previousResponseId`), model, usage, citations. */
+  onDone?: (d: StreamDone) => void;
+}
+
+/**
+ * Streams a free-text task from the v2 streaming function (`/api/ai/stream`, Responses API `stream: true`).
+ * Text deltas go to `onDelta`; the other event kinds go to `handlers`. Resolves with the full text.
+ */
 export async function streamAI(
-  opts: AICallOptions,
+  opts: AICallOptions & { task?: AITask | string; webSearch?: boolean; reasoningSummary?: boolean },
   onDelta: (delta: string) => void,
+  handlers: StreamHandlers = {},
 ): Promise<string> {
   const { signal, ...payload } = opts;
   const res = await fetch(AI_STREAM_URL, {
@@ -152,29 +175,33 @@ export async function streamAI(
   const decoder = new TextDecoder();
   let buffer = '';
   let full = '';
+  const handle = (frame: string) => {
+    const line = frame.replace(/^data:\s*/, '').trim();
+    if (!line || line === '[DONE]') return;
+    let f: any;
+    try {
+      f = JSON.parse(line);
+    } catch {
+      return; // ignore malformed frame
+    }
+    if (f.error) throw new AIGatewayError(f.error);
+    if (f.delta) {
+      full += f.delta;
+      onDelta(f.delta);
+    } else if (f.reasoning) handlers.onReasoning?.(f.reasoning);
+    else if (f.status) handlers.onStatus?.(f.status);
+    else if (f.tool_call) handlers.onToolCall?.(f.tool_call);
+    else if (f.done) handlers.onDone?.(f.done);
+  };
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     const frames = buffer.split('\n\n');
     buffer = frames.pop() ?? '';
-    for (const frame of frames) {
-      const line = frame.replace(/^data:\s*/, '').trim();
-      if (!line || line === '[DONE]') continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed.error) throw new AIGatewayError(parsed.error);
-        const { delta } = parsed;
-        if (delta) {
-          full += delta;
-          onDelta(delta);
-        }
-      } catch (e) {
-        if (e instanceof AIGatewayError) throw e;
-        /* ignore malformed frame */
-      }
-    }
+    frames.forEach(handle);
   }
+  if (buffer.trim()) handle(buffer);
   return full;
 }
 

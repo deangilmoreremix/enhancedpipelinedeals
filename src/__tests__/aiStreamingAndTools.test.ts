@@ -49,4 +49,21 @@ describe('streamAI', () => {
     (global as any).fetch = jest.fn().mockResolvedValue(sse(['data: {"error":"boom"}\n\n']));
     await expect(streamAI({ input: 'x' }, () => {})).rejects.toThrow('boom');
   });
+
+  it('routes reasoning, status, tool_call and done frames to handlers', async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue(sse([
+      'data: {"reasoning":"hm"}\n\ndata: {"status":{"tool":"web_search","status":"searching"}}\n\n',
+      'data: {"delta":"ok"}\n\ndata: {"tool_call":{"call_id":"c1","name":"f","arguments":{}}}\n\ndata: {"done":{"id":"r1","model":"m","usage":null,"citations":[]}}\n\ndata: [DONE]\n\n',
+    ]));
+    const seen: any = {};
+    const full = await streamAI({ task: 'chat', webSearch: true, input: 'x' }, () => {}, {
+      onReasoning: (d) => (seen.reasoning = d),
+      onStatus: (s) => (seen.status = s),
+      onToolCall: (c) => (seen.call = c),
+      onDone: (d) => (seen.done = d),
+    });
+    expect(full).toBe('ok');
+    expect(seen).toMatchObject({ reasoning: 'hm', status: { tool: 'web_search' }, call: { call_id: 'c1' }, done: { id: 'r1' } });
+    expect(JSON.parse((global as any).fetch.mock.calls[0][1].body)).toMatchObject({ task: 'chat', webSearch: true });
+  });
 });

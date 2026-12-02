@@ -25,7 +25,9 @@
     "clean": "rm -rf dist node_modules/.vite",
     "deploy:check": "npm run type-check && npm run lint && npm run test && npm run build",
     "audit:endpoints": "node scripts/audit-endpoints.mjs",
-    "test:ai": "node scripts/ai-smoke.mjs"
+    "test:ai": "node scripts/ai-smoke.mjs",
+    "test:ai:e2e": "node scripts/ai-e2e.mjs",
+    "dev:ai": "node scripts/dev-ai-server.mjs"
   },
   "dependencies": {
     "@graphql-tools/schema": "^10.0.33",

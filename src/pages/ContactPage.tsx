@@ -16,6 +16,7 @@ import { ManageFieldsDialog } from '../components/deals/fields/ManageFieldsDialo
 import { useRecordCustomValues } from '../components/deals/fields/useRecordCustomValues';
 import DealToasts from '../components/deals/DealToasts';
 import { AddDealButton, RelatedDealsList, SectionCard } from '../components/contacts/RelatedDeals';
+import { ContactAIToolkit } from '../components/contacts/ContactAIToolkit';
 import { PageContainer } from './PageHeader';
 
 const STATUS_OPTIONS = [
@@ -189,6 +190,7 @@ const ContactPage: React.FC = () => {
           <SectionCard title={`Deals (${deals.length})`}>
             <RelatedDealsList deals={deals} emptyText="No deals linked to this contact yet." />
           </SectionCard>
+          <ContactAIToolkit contact={contact} />
           <SectionCard title="Activity">
             {events.length === 0 ? (
               <p className="text-sm text-gray-500 dark:text-gray-400">No activity yet.</p>

@@ -45,7 +45,8 @@ http.createServer(async (req, res) => {
     }
     if (url === '/api/ai/stream') {
       const r = await stream(new Request(`http://localhost${url}`, { method: req.method, headers: req.headers, body: req.method === 'POST' ? body : undefined }));
-      res.writeHead(r.status, { ...CORS, ...Object.fromEntries(r.headers) });
+      // Headers are case-insensitive: merge with lower-cased keys so a header is never sent twice (browsers reject a doubled Access-Control-Allow-Origin).
+      res.writeHead(r.status, { ...Object.fromEntries(Object.entries(CORS).map(([k, v]) => [k.toLowerCase(), v])), ...Object.fromEntries(r.headers) });
       if (!r.body) return res.end();
       const reader = r.body.getReader();
       for (;;) { const { done, value } = await reader.read(); if (done) break; res.write(value); }

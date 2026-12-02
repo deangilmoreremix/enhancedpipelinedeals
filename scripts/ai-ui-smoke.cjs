@@ -6,7 +6,7 @@
  */
 const { chromium } = require('playwright');
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || (require('fs').existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined) });
   const p = await b.newPage({ viewport: { width: 1400, height: 1000 } });
   const errs = [], reqs = [];
   p.on('pageerror', e => errs.push('pageerror: ' + e.message));

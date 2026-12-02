@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+/**
+ * One-command AI end-to-end check (no API key needed):
+ *   starts the local AI server (mock OpenAI unless OPENAI_API_KEY is set) + the Vite dev app,
+ *   runs the offline smoke test and the three browser checks, then shuts everything down.
+ *   npm run test:ai:e2e
+ */
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const procs = [];
+const start = (cmd, args, env = {}) => {
+  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  let log = '';
+  p.stdout.on('data', (d) => (log += d));
+  p.stderr.on('data', (d) => (log += d));
+  procs.push(p);
+  return { p, log: () => log };
+};
+const run = (cmd, args, env = {}) =>
+  new Promise((resolve) => {
+    const p = spawn(cmd, args, { stdio: 'inherit', env: { ...process.env, ...env } });
+    p.on('exit', (code) => resolve(code ?? 1));
+  });
+const until = async (fn, label, ms = 60000) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { if (await fn()) return; } catch { /* retry */ }
+    await sleep(500);
+  }
+  throw new Error(`timed out waiting for ${label}`);
+};
+const up = (url) => async () => (await fetch(url)).status < 500;
+const cleanup = () => procs.forEach((p) => { try { p.kill('SIGTERM'); } catch { /* gone */ } });
+process.on('exit', cleanup);
+
+let failed = 0;
+try {
+  const ai = start('node', ['scripts/dev-ai-server.mjs']);
+  const vite = start('npx', ['vite', '--port', '5173', '--host', '127.0.0.1'], {
+    VITE_AI_GATEWAY_URL: 'http://127.0.0.1:8888/.netlify/functions/ai-gateway',
+    VITE_AI_STREAM_URL: 'http://127.0.0.1:8888/api/ai/stream',
+  });
+  await until(async () => (await fetch('http://127.0.0.1:8888/x', { method: 'OPTIONS' })).status === 204, 'AI server');
+  await until(up('http://127.0.0.1:5173/'), 'Vite dev server');
+  const steps = [
+    ['offline smoke (all gateway tasks, tools, streaming)', ['node', 'scripts/ai-smoke.mjs', '--offline']],
+    ['browser: deal AI Toolkit', ['node', 'scripts/ai-ui-smoke.cjs', 'deal-1']],
+    ['browser: contact toolkit + agent chat', ['node', 'scripts/ai-ui-smoke2.cjs']],
+    ['browser: streaming over CORS', ['node', 'scripts/ai-stream-smoke.cjs']],
+  ];
+  for (const [name, [cmd, ...args]] of steps) {
+    console.log(`\n=== ${name} ===`);
+    const code = await run(cmd, args);
+    if (code) { failed++; console.log(`>>> FAILED: ${name}`); }
+  }
+  if (failed) console.log(`\nAI server log:\n${ai.log().slice(-1500)}`);
+} catch (e) {
+  failed++;
+  console.error(e.message);
+}
+cleanup();
+console.log(failed ? `\n${failed} step(s) failed` : '\nAll AI end-to-end checks passed');
+process.exit(failed ? 1 : 0);

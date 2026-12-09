@@ -8,7 +8,7 @@ import type {
   SDRFilterOptions,
   SDRBatchOperation
 } from './types';
-import { SDR_AGENTS } from './sdrAgentsConfig';
+import { SDR_AGENTS, toBackendAgentId } from './sdrAgentsConfig';
 import { authedFetch } from '../../services/aiClient';
 
 // Interfaces moved to types.ts
@@ -78,7 +78,7 @@ export const useSDRAgents = () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          agentId,
+          agentId: toBackendAgentId(agentId),
           contactId,
           dealId: dealId || undefined
         })

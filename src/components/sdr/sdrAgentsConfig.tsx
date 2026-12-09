@@ -147,3 +147,15 @@ export const SDR_AGENTS: SDRAgentMeta[] = [
 export const SDR_AGENT_DETAILS: SDRAgentDetails[] = SDR_AGENTS.flatMap(meta =>
   meta.agent ? [meta.agent] : []
 );
+
+/**
+ * The UI agent ids above are not the ids netlify/functions/_sdrAgents.ts accepts (sdr-* specialists or 'auto').
+ * Agents with no matching specialist go to 'auto' (the orchestrator picks one).
+ */
+const BACKEND_AGENT_IDS: Record<string, string> = {
+  sdr_email_primary: 'sdr-follow-up',
+  sdr_objection_crusher: 'sdr-objection-handling',
+  sdr_cold_outreach: 'sdr-cold-email',
+  sdr_followup: 'sdr-follow-up'
+};
+export const toBackendAgentId = (uiId: string): string => BACKEND_AGENT_IDS[uiId] ?? 'auto';

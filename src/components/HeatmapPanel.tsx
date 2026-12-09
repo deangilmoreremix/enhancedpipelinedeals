@@ -1,5 +1,8 @@
 import React, { useState } from "react";
-import { callAI } from '../services/aiClient';
+import * as aiFeatures from '../services/aiFeatures';
+import { aiErrorMessage, dealSnapshot } from '../services/dealAssistantService';
+import { DealPicker } from './ui/RecordPicker';
+import type { Deal } from '../types';
 
 interface HeatmapResponse {
   dealId?: string;
@@ -10,6 +13,7 @@ interface HeatmapResponse {
 
 export const HeatmapPanel: React.FC = () => {
   const [dealId, setDealId] = useState("");
+  const [deal, setDeal] = useState<Deal | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<HeatmapResponse | null>(null);
@@ -19,21 +23,17 @@ export const HeatmapPanel: React.FC = () => {
     setResult(null);
 
     if (!dealId) {
-      setError("Please enter a deal ID.");
+      setError("Please select a deal.");
       return;
     }
 
     setLoading(true);
     try {
-      const r = await callAI<{ risk_score: number; reason: string; next_action: string }>("deal_risk", {
-        dealId,
-        input: "Assess the risk of this deal."
-      });
-      if (!r.data) throw new Error("Risk assessment returned no result");
-      setResult({ dealId, risk_score: r.data.risk_score, reason: r.data.reason, factors: { next_action: r.data.next_action } });
+      const r = await aiFeatures.assessDealRisk({ dealId, record: dealSnapshot(deal) });
+      setResult({ dealId, risk_score: r.risk_score, reason: r.reason, factors: { next_action: r.next_action } });
     } catch (e: any) {
       console.error("[HeatmapPanel] error:", e);
-      setError(e.message || "Failed to compute deal risk");
+      setError(aiErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -78,28 +78,7 @@ export const HeatmapPanel: React.FC = () => {
       )}
 
       <div style={{ maxWidth: 360, marginBottom: 10 }}>
-        <label
-          style={{
-            display: "block",
-            fontSize: 12,
-            fontWeight: 500,
-            marginBottom: 4
-          }}
-        >
-          Deal ID
-        </label>
-        <input
-          value={dealId}
-          onChange={(e) => setDealId(e.target.value)}
-          placeholder="Enter deal UUID"
-          style={{
-            width: "100%",
-            padding: "8px 10px",
-            borderRadius: 8,
-            border: "1px solid #cbd5e0",
-            fontSize: 13
-          }}
-        />
+        <DealPicker label="Deal" value={dealId} onChange={(id, d) => { setDealId(id); setDeal(d); }} testId="heatmap-deal" />
       </div>
 
       <button

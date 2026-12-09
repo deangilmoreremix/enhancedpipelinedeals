@@ -56,6 +56,7 @@ try {
     ['browser: deal AI Toolkit', ['node', 'scripts/ai-ui-smoke.cjs', 'deal-1']],
     ['browser: contact toolkit + agent chat', ['node', 'scripts/ai-ui-smoke2.cjs']],
     ['browser: settings AI, views insights/export, deal management AI refresh', ['node', 'scripts/ai-ui-smoke3.cjs']],
+    ['browser: Apps (video, heatmap, playbooks) + deal AI email composer', ['node', 'scripts/ai-ui-smoke5.cjs']],
     ['browser: calendar AI prep + email thread summary (Supabase mocked)', ['node', 'scripts/ai-ui-smoke4.cjs'], { APP_URL: 'http://127.0.0.1:5174' }],
     ['browser: streaming over CORS', ['node', 'scripts/ai-stream-smoke.cjs']],
   ];

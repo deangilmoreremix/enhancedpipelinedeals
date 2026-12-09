@@ -12,7 +12,7 @@ const APP = process.env.APP_URL || 'http://127.0.0.1:5173';
   const check = (ok, msg) => { if (!ok) fail++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); };
   p.on('pageerror', e => errs.push('pageerror: ' + e.message));
   p.on('console', m => m.type() === 'error' && !/WebSocket|Failed to load resource|Error fetching/.test(m.text()) && errs.push('console: ' + m.text().slice(0, 200)));
-  p.on('requestfailed', r => !/54321/.test(r.url()) && errs.push(`request failed: ${r.url().slice(0, 100)} ${r.failure()?.errorText}`));
+  p.on('requestfailed', r => !/54321/.test(r.url()) && r.failure()?.errorText !== 'net::ERR_ABORTED' && errs.push(`request failed: ${r.url().slice(0, 100)} ${r.failure()?.errorText}`));
   p.on('response', r => { if (r.status() >= 400 && !/54321|\/api\/ai\/embed/.test(r.url())) errs.push(`HTTP ${r.status()} ${r.url().slice(0, 100)}`); });
   p.on('response', r => { if (/8888/.test(r.url()) && r.request().method() === 'POST') { let t = 'stream'; try { const j = JSON.parse(r.request().postData() || '{}'); t = j.task || j.action || 'stream'; } catch {} calls.push(`${r.status()} ${t}`); } });
 

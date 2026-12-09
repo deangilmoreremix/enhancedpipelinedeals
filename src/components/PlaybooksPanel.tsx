@@ -1,5 +1,9 @@
 import React, { useState } from "react";
-import { callAI } from '../services/aiClient';
+import * as aiFeatures from '../services/aiFeatures';
+import { aiErrorMessage, dealSnapshot } from '../services/dealAssistantService';
+import { ContactPicker, DealPicker } from './ui/RecordPicker';
+import type { Deal } from '../types';
+import type { Contact } from '../types/contact';
 
 interface PlaybooksResponse {
   dealId?: string;
@@ -14,6 +18,8 @@ interface PlaybooksResponse {
 export const PlaybooksPanel: React.FC = () => {
   const [contactId, setContactId] = useState("");
   const [dealId, setDealId] = useState("");
+  const [contact, setContact] = useState<Contact | undefined>();
+  const [deal, setDeal] = useState<Deal | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<PlaybooksResponse | null>(null);
@@ -23,22 +29,18 @@ export const PlaybooksPanel: React.FC = () => {
     setData(null);
 
     if (!contactId && !dealId) {
-      setError("Enter at least a contact ID or deal ID.");
+      setError("Select a contact or a deal.");
       return;
     }
 
     setLoading(true);
     try {
-      const result = await callAI<PlaybooksResponse>("playbooks", {
-        contactId: contactId || undefined,
-        dealId: dealId || undefined,
-        input: "Generate playbooks for this contact/deal. Return JSON only."
-      });
-      if (!result.data) throw new Error("Playbooks AI returned no result");
-      setData({ ...result.data, contactId: contactId || undefined, dealId: dealId || undefined });
+      const record = deal || contact ? { deal: dealSnapshot(deal), contact } : undefined;
+      const result = await aiFeatures.buildPlaybooks({ contactId: contactId || undefined, dealId: dealId || undefined, record });
+      setData({ ...result, contactId: contactId || undefined, dealId: dealId || undefined });
     } catch (e: any) {
       console.error("[PlaybooksPanel] error:", e);
-      setError(e.message || "Failed to generate playbooks");
+      setError(aiErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -131,53 +133,11 @@ export const PlaybooksPanel: React.FC = () => {
       >
         <div style={{ flex: "0 0 260px" }}>
           <div style={{ marginBottom: 8 }}>
-            <label
-              style={{
-                display: "block",
-                fontSize: 12,
-                fontWeight: 500,
-                marginBottom: 4
-              }}
-            >
-              Contact ID (optional)
-            </label>
-            <input
-              value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
-              placeholder="Enter contact UUID"
-              style={{
-                width: "100%",
-                padding: "8px 10px",
-                borderRadius: 8,
-                border: "1px solid #cbd5e0",
-                fontSize: 13
-              }}
-            />
+            <ContactPicker label="Contact (optional)" value={contactId} onChange={(id, c) => { setContactId(id); setContact(c); }} testId="playbooks-contact" />
           </div>
 
           <div style={{ marginBottom: 8 }}>
-            <label
-              style={{
-                display: "block",
-                fontSize: 12,
-                fontWeight: 500,
-                marginBottom: 4
-              }}
-            >
-              Deal ID (optional)
-            </label>
-            <input
-              value={dealId}
-              onChange={(e) => setDealId(e.target.value)}
-              placeholder="Enter deal UUID"
-              style={{
-                width: "100%",
-                padding: "8px 10px",
-                borderRadius: 8,
-                border: "1px solid #cbd5e0",
-                fontSize: 13
-              }}
-            />
+            <DealPicker label="Deal (optional)" value={dealId} onChange={(id, d) => { setDealId(id); setDeal(d); }} testId="playbooks-deal" />
           </div>
 
           <button

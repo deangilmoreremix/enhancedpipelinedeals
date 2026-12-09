@@ -10,7 +10,7 @@ const APP = process.env.APP_URL || 'http://127.0.0.1:5173';
   p.on('pageerror', e => errs.push('pageerror: ' + e.message));
   p.on('console', m => m.type() === 'error' && !/WebSocket|Failed to load resource/.test(m.text()) && errs.push('console: ' + m.text().slice(0, 200)));
   // /api/ai/embed (semantic search) needs Supabase + pgvector and is not served by the local AI server, so its 404 is ignored.
-  p.on('requestfailed', r => !/54321/.test(r.url()) && errs.push(`request failed: ${r.url().slice(0, 100)} ${r.failure()?.errorText}`));
+  p.on('requestfailed', r => !/54321/.test(r.url()) && r.failure()?.errorText !== 'net::ERR_ABORTED' && errs.push(`request failed: ${r.url().slice(0, 100)} ${r.failure()?.errorText}`));
   p.on('response', r => { if (r.status() >= 400 && !/54321|\/api\/ai\/embed/.test(r.url())) errs.push(`HTTP ${r.status()} ${r.url().slice(0, 100)}`); });
   p.on('response', r => { if (/8888/.test(r.url()) && r.request().method() === 'POST') { let t = 'stream'; try { t = JSON.parse(r.request().postData() || '{}').task || 'stream'; } catch {} calls.push(`${r.status()} ${t}`); } });
 

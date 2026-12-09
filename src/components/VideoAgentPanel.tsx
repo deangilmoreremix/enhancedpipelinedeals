@@ -1,5 +1,8 @@
 import React, { useState } from "react";
-import { callAI } from '../services/aiClient';
+import * as aiFeatures from '../services/aiFeatures';
+import { aiErrorMessage } from '../services/dealAssistantService';
+import { ContactPicker } from './ui/RecordPicker';
+import type { Contact } from '../types/contact';
 
 interface VideoAgentResponse {
   contactId?: string;
@@ -11,6 +14,7 @@ interface VideoAgentResponse {
 
 export const VideoAgentPanel: React.FC = () => {
   const [contactId, setContactId] = useState("");
+  const [contact, setContact] = useState<Contact | undefined>();
   const [productUrl, setProductUrl] = useState("");
   const [goal, setGoal] = useState("demo");
   const [loading, setLoading] = useState(false);
@@ -22,7 +26,7 @@ export const VideoAgentPanel: React.FC = () => {
     setResult(null);
 
     if (!contactId) {
-      setError("Please enter a contact ID.");
+      setError("Please select a contact.");
       return;
     }
     if (!productUrl.trim()) {
@@ -32,16 +36,16 @@ export const VideoAgentPanel: React.FC = () => {
 
     setLoading(true);
     try {
-      // Script + storyboard are generated with OpenAI; rendering to video is not part of this stack.
-      const r = await callAI<{ script: string; storyboard: any[] }>("video_script", {
-        contactId,
-        input: `Video goal: ${goal}. Product page: ${productUrl}.`
-      });
-      if (!r.data) throw new Error("Video script generation returned no result");
-      setResult({ contactId, script: r.data.script, storyboard: r.data.storyboard });
+      // Script + storyboard are generated with the OpenAI Responses API (video_script); rendering to video is not part of this stack.
+      const r = await aiFeatures.writeVideoScript(
+        { contactId, record: contact },
+        `Video goal: ${goal}. Product page: ${productUrl}.`
+      );
+      if (!r.script) throw new Error("Video script generation returned no result");
+      setResult({ contactId, script: r.script, storyboard: r.storyboard });
     } catch (e: any) {
       console.error("[VideoAgentPanel] error:", e);
-      setError(e.message || "Failed to run video agent");
+      setError(aiErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -60,8 +64,8 @@ export const VideoAgentPanel: React.FC = () => {
     >
       <h2 style={{ marginTop: 0, marginBottom: 6 }}>📹 Video Agent</h2>
       <p style={{ marginTop: 0, marginBottom: 12, fontSize: 13, color: "#4a5568" }}>
-        Auto-generate Loom-style explainer videos and follow-up videos using your product page
-        + AI script + Remotion back-end.
+        Generate a personalized video script and storyboard for a contact from your product page.
+        Rendering the script to video is not included.
       </p>
 
       {error && (
@@ -80,28 +84,7 @@ export const VideoAgentPanel: React.FC = () => {
       )}
 
       <div style={{ marginBottom: 8 }}>
-        <label
-          style={{
-            display: "block",
-            fontSize: 12,
-            fontWeight: 500,
-            marginBottom: 4
-          }}
-        >
-          Contact ID
-        </label>
-        <input
-          value={contactId}
-          onChange={(e) => setContactId(e.target.value)}
-          placeholder="Enter contact UUID"
-          style={{
-            width: "100%",
-            padding: "8px 10px",
-            borderRadius: 8,
-            border: "1px solid #cbd5e0",
-            fontSize: 13
-          }}
-        />
+        <ContactPicker label="Contact" value={contactId} onChange={(id, c) => { setContactId(id); setContact(c); }} testId="video-contact" />
       </div>
 
       <div style={{ marginBottom: 8 }}>

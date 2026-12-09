@@ -228,7 +228,8 @@ export const salesCoach = (ref: RecordRef, question?: string) =>
     objections: arr<NonNullable<SalesCoaching['objections']>[number]>(d.objections),
   }));
 export const buildPlaybooks = (ref: RecordRef) => structured<Playbooks>('playbooks', 'Build playbooks for this record. Respond as JSON.', ref);
-export const writeVideoScript = (ref: RecordRef) => structured<VideoScript>('video_script', 'Write the personalized video script.', ref);
+export const writeVideoScript = (ref: RecordRef, extra?: string) =>
+  structured<VideoScript>('video_script', `Write the personalized video script.${extra ? `\n${extra}` : ''}`, ref);
 
 // ---- agents / tool calling --------------------------------------------------------------------------------------------
 

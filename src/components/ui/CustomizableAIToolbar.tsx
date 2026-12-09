@@ -125,6 +125,16 @@ const defaultQuickActions = [
   { icon: 'TrendingUp', label: 'Insights', toolName: 'businessIntelligence', variant: 'secondary' }
 ];
 
+// Every quick action the toolbar can show (all of these toolNames are handled by toolMapping above).
+const availableQuickActions = [
+  ...defaultQuickActions,
+  { icon: 'AlertTriangle', label: 'Deal Risk', toolName: 'dealRiskAssessment', variant: 'secondary' },
+  { icon: 'Navigation', label: 'Next Action', toolName: 'nextBestAction', variant: 'secondary' },
+  { icon: 'FileText', label: 'Proposal', toolName: 'proposalGeneration', variant: 'secondary' },
+  { icon: 'Heart', label: 'Health Score', toolName: 'companyHealthScoring', variant: 'secondary' },
+  { icon: 'Target', label: 'Opportunities', toolName: 'opportunityIdentification', variant: 'secondary' }
+];
+
 const QuickAIButton: React.FC<QuickAIButtonProps> = ({
   icon: IconComponent,
   label,
@@ -470,6 +480,14 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
   const [customQuickActions, setCustomQuickActions] = useState(defaultQuickActions);
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
 
+  const toggleQuickAction = (action: typeof defaultQuickActions[number]) => {
+    setCustomQuickActions(prev =>
+      prev.some(a => a.toolName === action.toolName)
+        ? prev.filter(a => a.toolName !== action.toolName)
+        : availableQuickActions.filter(a => a.toolName === action.toolName || prev.some(p => p.toolName === a.toolName))
+    );
+  };
+
   return (
     <>
       <div className="space-y-3">
@@ -536,6 +554,58 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
           </div>
         )}
       </div>
+
+      {/* Customize Modal */}
+      {showCustomizeModal && (
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onMouseDown={e => { if (e.target === e.currentTarget) setShowCustomizeModal(false); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Customize AI buttons"
+            className="bg-white dark:bg-gray-900 rounded-xl w-full max-w-md shadow-2xl"
+          >
+            <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Customize AI Buttons</h2>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                onClick={() => setShowCustomizeModal(false)}
+                className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-2">
+              {availableQuickActions.map(action => {
+                const IconComponent = iconMap[action.icon];
+                return (
+                  <label key={action.toolName} className="flex items-center space-x-3 text-sm text-gray-800 dark:text-gray-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customQuickActions.some(a => a.toolName === action.toolName)}
+                      onChange={() => toggleQuickAction(action)}
+                    />
+                    <IconComponent size={14} />
+                    <span>{action.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex justify-end p-6 border-t border-gray-200 dark:border-gray-700">
+              <button
+                type="button"
+                onClick={() => setShowCustomizeModal(false)}
+                className="px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-500 text-white rounded-lg text-sm font-medium"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Voice Assistant */}
       <VoiceAssistant

@@ -1,5 +1,5 @@
 import { getAIGatewayService } from '../services/aiGatewayService';
-import { callAI } from '../services/aiClient';
+import { callAI, getAIStatus } from '../services/aiClient';
 
 jest.mock('../services/aiClient', () => {
   class AIGatewayError extends Error {
@@ -7,13 +7,14 @@ jest.mock('../services/aiClient', () => {
       super(message);
     }
   }
-  return { callAI: jest.fn(), AIGatewayError };
+  return { callAI: jest.fn(), getAIStatus: jest.fn(), AIGatewayError };
 });
 
 const mockCall = callAI as jest.Mock;
+const mockStatus = getAIStatus as jest.Mock;
 
 describe('AIGatewayService (Responses gateway client)', () => {
-  beforeEach(() => mockCall.mockReset());
+  beforeEach(() => { mockCall.mockReset(); mockStatus.mockReset(); });
 
   it('is a singleton', () => {
     expect(getAIGatewayService()).toBe(getAIGatewayService());
@@ -39,8 +40,19 @@ describe('AIGatewayService (Responses gateway client)', () => {
     expect(res.error).toContain('boom');
   });
 
-  it('health check reports healthy when gateway responds', async () => {
-    mockCall.mockResolvedValue({ ok: true, text: 'pong' });
+  it('health check reports healthy from the status action without a model call', async () => {
+    mockStatus.mockResolvedValue({ configured: true, tiers: {}, tasks: 32 });
     expect((await getAIGatewayService().healthCheck()).status).toBe('healthy');
+    expect(mockCall).not.toHaveBeenCalled();
+  });
+
+  it('health check is degraded when no key is configured, down on 401', async () => {
+    mockStatus.mockResolvedValueOnce({ configured: false, tiers: {}, tasks: 32 });
+    const r = await getAIGatewayService().healthCheck();
+    expect(r.status).toBe('degraded');
+    expect(r.error).toMatch(/OPENAI_API_KEY/);
+    const { AIGatewayError } = jest.requireMock('../services/aiClient');
+    mockStatus.mockRejectedValueOnce(new AIGatewayError('no', 401));
+    expect((await getAIGatewayService().healthCheck()).status).toBe('down');
   });
 });

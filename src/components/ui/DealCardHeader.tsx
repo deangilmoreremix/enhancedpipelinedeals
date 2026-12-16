@@ -35,6 +35,7 @@ export const DealCardHeader: React.FC<DealCardHeaderProps> = ({
               onAnalyze(deal);
             }}
             disabled={isAnalyzing}
+            aria-label="Analyze deal with AI"
             className="p-2 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-900/50 rounded-lg transition-colors disabled:opacity-50 relative"
           >
             {isAnalyzing ? (

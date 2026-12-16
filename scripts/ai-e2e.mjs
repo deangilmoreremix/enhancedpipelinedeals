@@ -60,6 +60,7 @@ try {
     ['browser: settings AI, views insights/export, deal management AI refresh', ['node', 'scripts/ai-ui-smoke3.cjs']],
     ['browser: Apps (video, heatmap, playbooks) + deal AI email composer', ['node', 'scripts/ai-ui-smoke5.cjs']],
     ['browser: calendar AI prep + email thread summary (Supabase mocked)', ['node', 'scripts/ai-ui-smoke4.cjs'], { APP_URL: 'http://127.0.0.1:5174' }],
+    ['browser: deal AI assist / insights / assistant / pipeline', ['node', 'scripts/ai-ui-smoke6.cjs']],
     ['per-feature endpoints over HTTP', ['node', 'scripts/ai-endpoints-smoke.mjs']],
     ['browser: streaming over CORS', ['node', 'scripts/ai-stream-smoke.cjs']],
   ];

@@ -3,7 +3,7 @@
  * (netlify/functions/ai-gateway.ts). Keeps the legacy request/response shapes used by
  * older callers, but everything goes through `callAI` (OpenAI Responses API on the server).
  */
-import { callAI, AIGatewayError } from './aiClient';
+import { callAI, getAIStatus, AIGatewayError } from './aiClient';
 
 export interface AIGatewayRequest {
   provider: 'openai';
@@ -78,10 +78,11 @@ class AIGatewayService {
     };
   }
 
-  /** Real health check: tiny `fast` request through the gateway. */
+  /** Real health check: the gateway's `status` action (reaches the server, checks auth and that a key is set) without spending a model call. */
   async healthCheck(): Promise<{ status: 'healthy' | 'degraded' | 'down'; providers: string[]; error?: string }> {
     try {
-      await callAI('chat', { input: 'ping', tier: 'fast', maxOutputTokens: 16 });
+      const st = await getAIStatus();
+      if (!st.configured) return { status: 'degraded', providers: [], error: 'OPENAI_API_KEY is not configured on the server' };
       return { status: 'healthy', providers: ['openai'] };
     } catch (error: any) {
       const status = error instanceof AIGatewayError ? error.status : undefined;

@@ -25,7 +25,7 @@ export default async function ({ t, REPO }) {
   const paths = new Set();
   for (const f of files) {
     const src = fs.readFileSync(path.join(fnDir, f), 'utf8');
-    for (const m of src.matchAll(/config\s*=\s*\{[^}]*path:\s*'([^']+)'/g)) paths.add(m[1]);
+    for (const m of src.matchAll(/config\s*=\s*\{[^}]*path:\s*(\[[^\]]*\]|'[^']+')/g)) for (const q of m[1].matchAll(/'([^']+)'/g)) paths.add(q[1].replace(/\/\*$/, ''));
   }
   const toml = fs.readFileSync(path.join(REPO, 'netlify.toml'), 'utf8');
   for (const m of toml.matchAll(/^from\s*=\s*"([^"]+)"/gm)) if (m[1] !== '/*') paths.add(m[1]);

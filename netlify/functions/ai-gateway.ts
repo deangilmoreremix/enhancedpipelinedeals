@@ -36,7 +36,7 @@ interface TaskDef {
   searchContext?: 'low' | 'medium' | 'high';
 }
 
-const BASE = 'You are the AI engine of SmartCRM, a sales CRM. Be concrete, concise and factual. Never invent data that is not in the provided context; say "unknown" instead.';
+export const BASE = 'You are the AI engine of SmartCRM, a sales CRM. Be concrete, concise and factual. Never invent data that is not in the provided context; say "unknown" instead.';
 
 export const TASKS: Record<string, TaskDef> = {
   chat: { tier: 'default', system: BASE },
@@ -373,7 +373,7 @@ confidence is 0-100 for identity match + data reliability.`,
 };
 
 // Accept friendly aliases used by older callers.
-const ALIASES: Record<string, string> = {
+export const ALIASES: Record<string, string> = {
   'contact-analyze': 'contact_analyze',
   'contact-analyzer': 'contact_analyze',
   'lead-score': 'lead_score',

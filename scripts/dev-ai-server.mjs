@@ -27,9 +27,9 @@ const cache = join(root, 'node_modules/.cache/ai-smoke');
 mkdirSync(cache, { recursive: true });
 const out = join(cache, 'dev-ai-entry.mjs');
 await build({ entryPoints: [join(root, 'scripts/dev-ai-entry.ts')], outfile: out, bundle: true, platform: 'node', format: 'esm', target: 'node20', packages: 'external', absWorkingDir: root, logLevel: 'error' });
-const { gateway, stream } = await import(pathToFileURL(out).href);
+const { gateway, stream, tasks } = await import(pathToFileURL(out).href);
 
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
@@ -42,6 +42,14 @@ http.createServer(async (req, res) => {
       const r = await gateway({ httpMethod: req.method, headers: req.headers, body }, {});
       res.writeHead(r.statusCode, { ...CORS, ...r.headers });
       return res.end(r.body);
+    }
+    if (url === '/api/ai/tasks' || url.startsWith('/api/ai/tasks/')) {
+      const r = await tasks(new Request(`http://localhost${req.url}`, { method: req.method, headers: req.headers, body: req.method === 'POST' ? body : undefined }));
+      res.writeHead(r.status, { ...Object.fromEntries(Object.entries(CORS).map(([k, v]) => [k.toLowerCase(), v])), ...Object.fromEntries(r.headers) });
+      if (!r.body) return res.end();
+      const reader = r.body.getReader();
+      for (;;) { const { done, value } = await reader.read(); if (done) break; res.write(value); }
+      return res.end();
     }
     if (url === '/api/ai/stream') {
       const r = await stream(new Request(`http://localhost${url}`, { method: req.method, headers: req.headers, body: req.method === 'POST' ? body : undefined }));

@@ -253,3 +253,27 @@ export async function testAITier(tier: 'fast' | 'default' | 'deep'): Promise<{ o
     return { ok: false, ms: Date.now() - t0, error: (e as Error).message };
   }
 }
+
+export interface AITaskInfo {
+  task: string;
+  path: string;
+  streamPath: string | null;
+  aliases: string[];
+  tier: 'fast' | 'default' | 'deep';
+  structured: boolean;
+  streamable: boolean;
+  webSearch: boolean;
+  description: string;
+}
+
+/** Base for the per-feature REST endpoints: POST {AI_TASKS_URL}/{task}[/stream], GET {AI_TASKS_URL} for the catalog. */
+export const AI_TASKS_URL: string = (import.meta as any).env?.VITE_AI_TASKS_URL || '/api/ai/tasks';
+
+/** Every AI feature the server exposes, with its endpoint path. */
+export async function listAITasks(signal?: AbortSignal): Promise<AITaskInfo[]> {
+  const res = await fetch(AI_TASKS_URL, { headers: await authHeader(), signal });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok || body.ok === false) throw new AIGatewayError(body.error || res.statusText || 'AI task catalog request failed', res.status);
+  if (!Array.isArray(body.tasks)) throw new AIGatewayError('AI task catalog is not available', res.status);
+  return body.tasks as AITaskInfo[];
+}

@@ -22,6 +22,8 @@ const APP = process.env.APP_URL || 'http://127.0.0.1:5173';
   const tbl = (await p.getByRole('region', { name: 'AI settings' }).innerText()).replace(/\s+/g, ' ');
   check(/gpt-6-luna/.test(tbl) && /gpt-6\.1-sol/.test(tbl) && /gpt-6-astra/.test(tbl), 'settings AI shows the three tier models');
   check(/configured on the server/.test(tbl), 'settings AI reports the key as configured');
+  await p.getByTestId('ai-endpoints').locator('summary').click();
+  check(/\/api\/ai\/tasks\/deal_health/.test(await p.getByTestId('ai-endpoints').innerText()), 'settings AI lists the per-feature endpoints');
   for (const tier of ['fast', 'default', 'deep']) {
     await p.getByTestId(`test-${tier}`).click();
     await p.getByRole('status').filter({ hasText: /OK ·/ }).first().waitFor({ timeout: 15000 }).catch(() => {});

@@ -4,14 +4,15 @@ import '@testing-library/jest-dom';
 
 const getAIStatus = jest.fn();
 const testAITier = jest.fn();
-jest.mock('../services/aiClient', () => ({ getAIStatus: (...a: unknown[]) => getAIStatus(...a), testAITier: (...a: unknown[]) => testAITier(...a) }));
+const listAITasks = jest.fn();
+jest.mock('../services/aiClient', () => ({ getAIStatus: (...a: unknown[]) => getAIStatus(...a), testAITier: (...a: unknown[]) => testAITier(...a), listAITasks: (...a: unknown[]) => listAITasks(...a) }));
 
 import AISettings from '../components/settings/AISettings';
 
 const tiers = { fast: { model: 'm-fast', effort: 'none' }, default: { model: 'm-def', effort: 'medium' }, deep: { model: 'm-deep', effort: 'high' } };
 
 describe('AI settings tab', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => { jest.clearAllMocks(); listAITasks.mockResolvedValue([]); });
 
   it('shows configured state, tier models and runs a connection test', async () => {
     getAIStatus.mockResolvedValue({ configured: true, tiers, tasks: 32 });
@@ -35,5 +36,19 @@ describe('AI settings tab', () => {
     getAIStatus.mockRejectedValue(new Error('Unauthorized'));
     render(<AISettings />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Unauthorized');
+  });
+
+  it('lists the per-feature endpoints from the catalog', async () => {
+    getAIStatus.mockResolvedValue({ configured: true, tiers, tasks: 2 });
+    listAITasks.mockResolvedValue([
+      { task: 'deal_health', path: '/api/ai/tasks/deal_health', streamPath: null, aliases: [], tier: 'default', structured: true, streamable: false, webSearch: false, description: 'd' },
+      { task: 'chat', path: '/api/ai/tasks/chat', streamPath: '/api/ai/tasks/chat/stream', aliases: [], tier: 'default', structured: false, streamable: true, webSearch: false, description: 'c' },
+    ]);
+    render(<AISettings />);
+    const box = await screen.findByTestId('ai-endpoints');
+    expect(box).toHaveTextContent('API endpoints (2)');
+    expect(box).toHaveTextContent('/api/ai/tasks/deal_health');
+    expect(box).toHaveTextContent('/api/ai/tasks/chat');
+    expect(box).toHaveTextContent('+ /stream');
   });
 });

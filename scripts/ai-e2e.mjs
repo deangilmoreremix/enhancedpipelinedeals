@@ -40,6 +40,7 @@ try {
   const vite = start('npx', ['vite', '--port', '5173', '--host', '127.0.0.1'], {
     VITE_AI_GATEWAY_URL: 'http://127.0.0.1:8888/.netlify/functions/ai-gateway',
     VITE_AI_STREAM_URL: 'http://127.0.0.1:8888/api/ai/stream',
+    VITE_AI_TASKS_URL: 'http://127.0.0.1:8888/api/ai/tasks',
   });
   // Second app instance with a (fake) Supabase URL so the signed-in calendar/email pages render; the browser script answers its REST calls itself.
   start('npx', ['vite', '--port', '5174', '--host', '127.0.0.1'], {
@@ -47,6 +48,7 @@ try {
     VITE_SUPABASE_ANON_KEY: 'e2e-anon',
     VITE_AI_GATEWAY_URL: 'http://127.0.0.1:8888/.netlify/functions/ai-gateway',
     VITE_AI_STREAM_URL: 'http://127.0.0.1:8888/api/ai/stream',
+    VITE_AI_TASKS_URL: 'http://127.0.0.1:8888/api/ai/tasks',
   });
   await until(async () => (await fetch('http://127.0.0.1:8888/x', { method: 'OPTIONS' })).status === 204, 'AI server');
   await until(up('http://127.0.0.1:5173/'), 'Vite dev server');
@@ -58,6 +60,7 @@ try {
     ['browser: settings AI, views insights/export, deal management AI refresh', ['node', 'scripts/ai-ui-smoke3.cjs']],
     ['browser: Apps (video, heatmap, playbooks) + deal AI email composer', ['node', 'scripts/ai-ui-smoke5.cjs']],
     ['browser: calendar AI prep + email thread summary (Supabase mocked)', ['node', 'scripts/ai-ui-smoke4.cjs'], { APP_URL: 'http://127.0.0.1:5174' }],
+    ['per-feature endpoints over HTTP', ['node', 'scripts/ai-endpoints-smoke.mjs']],
     ['browser: streaming over CORS', ['node', 'scripts/ai-stream-smoke.cjs']],
   ];
   for (const [name, [cmd, ...args], env] of steps) {

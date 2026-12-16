@@ -79,92 +79,13 @@ class EnhancedOpenAIService implements OpenAIService {
     }
   }
 
-  async generateEmail(contact: Contact, context?: string, modelId?: string): Promise<string> {
-    try {
-      const selectedModel = this.getModelId(modelId);
-      console.log(`✉️ Enhanced Email Generation with ${selectedModel} - Advanced Reasoning Mode`);
-
-      // Advanced reasoning with structured analysis
-      const analysisMessage = {
-        role: 'system',
-        content: `You are an expert sales strategist using ${selectedModel} with advanced reasoning capabilities. First analyze the contact's profile using structured reasoning, then generate a personalized email. Use chain-of-thought reasoning to understand their motivations, challenges, and optimal communication approach.
-
-REASONING FRAMEWORK:
-1. Contact Role Analysis: Evaluate seniority, decision-making power, and likely priorities
-2. Industry Context: Understand sector-specific challenges and opportunities
-3. Communication Strategy: Determine optimal tone, length, and messaging approach
-4. Value Proposition Alignment: Match solution benefits to their specific pain points
-5. Psychological Triggers: Identify emotional and logical drivers for this contact
-6. Competitive Positioning: Consider how to differentiate from alternatives
-7. Timing and Urgency: Assess appropriate level of urgency for their situation
-8. Risk Mitigation: Anticipate potential objections and concerns
-
-Provide your analysis in a structured format before generating the email.`
-      };
-
-      const analysisPrompt = {
-        role: 'user',
-        content: `Analyze this contact and generate a personalized sales email using advanced reasoning:
-
-CONTACT PROFILE:
-- Name: ${contact.name}
-- Title: ${contact.title}
-- Company: ${contact.company}
-- Industry: ${contact.industry || 'Unknown'}
-- Status: ${contact.status}
-- Interest Level: ${contact.interestLevel}
-- Sources: ${(contact.sources || []).join(', ')}
-- Previous Notes: ${contact.notes || 'No previous notes'}
-- Recent Interactions: ${contact.lastConnected || 'None'}
-- Custom Fields: ${JSON.stringify(contact.customFields || {})}
-
-CONTEXT: ${context || 'General follow-up'}
-
-CHAIN-OF-THOUGHT ANALYSIS:
-1. What is this contact's primary role and responsibilities?
-2. What are their likely pain points and priorities given their position?
-3. How should I adapt my communication style for their seniority level?
-4. What industry-specific references or language would resonate?
-5. What is the optimal level of detail and technical depth?
-6. How can I create urgency without being pushy?
-7. What psychological triggers are most likely to motivate this contact?
-8. How should I position our value proposition for maximum impact?
-
-Based on your analysis, generate a personalized email that demonstrates deep understanding of their situation and provides compelling value.
-
-RESPONSE FORMAT:
-First, provide your reasoning analysis in <analysis> tags, then provide the email in <email> tags.`
-      };
-
-      // Use structured output for advanced reasoning
-      const response = await this.makeGatewayRequest(
-        [analysisMessage, analysisPrompt],
-        'email-generation',
-        selectedModel,
-        {
-          maxTokens: 1200,
-          temperature: 0.7
-        }
-      );
-
-      // Extract email from structured response
-      const emailMatch = response.match(/<email>([\s\S]*?)<\/email>/);
-      if (emailMatch) {
-        return emailMatch[1].trim();
-      }
-
-      // Fallback: try to extract from subject line pattern
-      const lines = response.split('\n');
-      const subjectIndex = lines.findIndex(line => line.toLowerCase().includes('subject:'));
-      if (subjectIndex !== -1) {
-        return lines.slice(subjectIndex).join('\n').trim();
-      }
-
-      return response;
-    } catch (error) {
-      console.error('Enhanced email generation with advanced reasoning failed:', error);
-      return this.generateFallbackEmail(contact, context);
-    }
+  /** Personalized email through the strict `email_compose` task. Returns "Subject: ...\n\nbody". Errors propagate: no canned email is substituted. */
+  async generateEmail(contact: Contact, context?: string, _modelId?: string): Promise<string> {
+    const email = await aiFeatures.composeEmail(
+      { contactId: contact.id, record: contact },
+      { goal: context || 'General follow-up', tone: 'professional' },
+    );
+    return email.subject ? `Subject: ${email.subject}\n\n${email.body}` : email.body;
   }
 
   async getInsights(contact: Contact, modelId?: string): Promise<string[]> {
@@ -668,21 +589,6 @@ Best regards,
       reasoningPath: 'Basic heuristic analysis',
       confidenceLevel: 40
     };
-  }
-
-  private generateFallbackEmail(contact: Contact, context?: string): string {
-    return `Subject: Following up on our conversation
-
-Hi ${contact.firstName || contact.name.split(' ')[0]},
-
-I hope this email finds you well. I wanted to follow up on our recent discussion about ${contact.company}'s ${context || 'business needs'}.
-
-Given your role as ${contact.title}, I believe our solution could provide significant value to your team.
-
-Would you be available for a brief 15-minute call this week to explore how we can help ${contact.company} achieve its objectives?
-
-Best regards,
-[Your Name]`;
   }
 
   private generateFallbackInsights(contact: Contact): string[] {

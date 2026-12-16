@@ -78,7 +78,7 @@ const sse = (frames) => frames.map(f => `data: ${typeof f === 'string' ? f : JSO
     check(text.test(body) && !/undefined/.test(body), `card toolbar "${label}" shows a result without "undefined"`);
   };
   await toolbar('Lead Score', /^200 contact_analyze/, /Contact analysis complete/);
-  await toolbar('Email AI', /^200 chat/, /Email generated/);
+  await toolbar('Email AI', /^200 email_compose/, /Email generated/);
   await toolbar('Enrich', /^200 web_research/, /Contact enriched/);
 
   console.log('gateway calls:', calls.join(', '));

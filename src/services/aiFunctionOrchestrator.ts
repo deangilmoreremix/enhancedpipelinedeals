@@ -414,20 +414,21 @@ class AIFunctionOrchestrator {
           const startTime = Date.now();
 
           try {
-            const { getEnhancedIntelligentAI } = await import('./enhancedIntelligentAIService');
-            const aiService = getEnhancedIntelligentAI();
-
             let contactData = params.contactData || {};
             if (!Object.keys(contactData).length && params.contactId) {
               contactData = await loadServerRecord('contact', params.contactId);
             }
-            const emailContent = await aiService.generateEmail(contactData, params.context, 'quality');
+            const { composeEmail } = await import('./aiFeatures');
+            const email = await composeEmail(
+              { contactId: params.contactId, record: contactData },
+              { goal: params.context || 'follow-up', tone: params.tone || 'professional' },
+            );
 
             return {
               success: true,
               data: {
-                subject: `Follow-up regarding ${contactData.company || 'our discussion'}`,
-                body: emailContent,
+                subject: email.subject,
+                body: email.body,
                 personalization: {
                   recipientName: contactData.name,
                   company: contactData.company,
@@ -435,8 +436,7 @@ class AIFunctionOrchestrator {
                 }
               },
               metadata: {
-                executionTime: Date.now() - startTime,
-                confidence: 0.88
+                executionTime: Date.now() - startTime
               }
             };
           } catch (error) {

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { Contact } from '../types/contact';
 import { getSupabaseService } from '../services/supabaseService';
 import { getDataSyncService } from '../services/dataSyncService';
-import { validateSchema, contactValidationSchema, sanitizeInput, normalizeEmail, normalizePhoneNumber } from '../utils/validation';
+import { validateSchema, validatePartialUpdate, contactValidationSchema, sanitizeInput, normalizeEmail, normalizePhoneNumber } from '../utils/validation';
 
 interface ContactStore {
   contacts: Contact[];
@@ -102,7 +102,7 @@ export const useContactStore = create<ContactStore>((set, get) => ({
   updateContact: async (id, updates) => {
     // Validate updates if they contain data
     if (Object.keys(updates).length > 0) {
-      const validation = validateSchema(updates, contactValidationSchema);
+      const validation = validatePartialUpdate(updates, contactValidationSchema);
       if (!validation.isValid) {
         const errorMessage = `Validation failed: ${validation.error}`;
         set({ error: errorMessage });

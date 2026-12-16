@@ -36,7 +36,7 @@ process.on('exit', cleanup);
 
 let failed = 0;
 try {
-  const ai = start('node', ['scripts/dev-ai-server.mjs']);
+  const ai = start('node', ['scripts/dev-ai-server.mjs'], { AI_RATE_LIMIT_MULTIPLIER: '20' });
   const vite = start('npx', ['vite', '--port', '5173', '--host', '127.0.0.1'], {
     VITE_AI_GATEWAY_URL: 'http://127.0.0.1:8888/.netlify/functions/ai-gateway',
     VITE_AI_STREAM_URL: 'http://127.0.0.1:8888/api/ai/stream',
@@ -61,6 +61,7 @@ try {
     ['browser: Apps (video, heatmap, playbooks) + deal AI email composer', ['node', 'scripts/ai-ui-smoke5.cjs']],
     ['browser: calendar AI prep + email thread summary (Supabase mocked)', ['node', 'scripts/ai-ui-smoke4.cjs'], { APP_URL: 'http://127.0.0.1:5174' }],
     ['browser: deal AI assist / insights / assistant / pipeline', ['node', 'scripts/ai-ui-smoke6.cjs']],
+    ['browser: AI goals, auto-enrich, SDR buttons, email draft, card toolbar', ['node', 'scripts/ai-ui-smoke7.cjs']],
     ['per-feature endpoints over HTTP', ['node', 'scripts/ai-endpoints-smoke.mjs']],
     ['browser: streaming over CORS', ['node', 'scripts/ai-stream-smoke.cjs']],
   ];

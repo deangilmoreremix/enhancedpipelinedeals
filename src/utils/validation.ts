@@ -404,6 +404,18 @@ export const dealValidationSchema = {
 /**
  * Contact validation schema
  */
+/**
+ * Validate a PARTIAL update: only the fields present are checked (type, length, format), and a field that is sent
+ * must still satisfy its `required` rule (an explicit empty name is rejected), but absent fields are not "missing".
+ */
+export const validatePartialUpdate = (updates: any, schema: Record<string, any>): ValidationResult => {
+  if (!updates || typeof updates !== 'object') return { isValid: false, error: 'Data is required' };
+  const subset: Record<string, any> = {};
+  for (const key of Object.keys(updates)) if (schema[key]) subset[key] = schema[key];
+  if (Object.keys(subset).length === 0) return { isValid: true };
+  return validateSchema(updates, subset);
+};
+
 export const contactValidationSchema = {
   name: { type: 'string', required: true, maxLength: 100 },
   email: { type: 'email', required: true },

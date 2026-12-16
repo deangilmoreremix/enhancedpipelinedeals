@@ -228,7 +228,7 @@ const QuickAIButton: React.FC<QuickAIButtonProps> = ({
 
       case 'generate_personalized_email':
         const email = result.data;
-        return `Email generated: "${email?.subject || 'Subject generated'}" with personalized content for ${entityData.name}.`;
+        return `Email generated: "${email?.subject || 'Subject generated'}" with personalized content for ${entityData?.name || entityData?.contact || entityData?.company || entityData?.title || 'this record'}.`;
 
       default:
         return `AI function ${functionName} executed successfully.`;

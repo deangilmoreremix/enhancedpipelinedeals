@@ -7,6 +7,7 @@ import { Contact } from '../types/contact';
 import { AIContactAnalysis } from '../types/contact';
 import { getAIGatewayService } from './aiGatewayService';
 import { callAI, streamAI, parseAIJson } from './aiClient';
+import * as aiFeatures from './aiFeatures';
 import { getModelById, DEFAULT_MODEL_ID } from '../config/aiModels';
 
 interface OpenAIService {
@@ -61,68 +62,16 @@ class EnhancedOpenAIService implements OpenAIService {
     return result.text;
   }
 
-  async analyzeContact(contact: Contact, modelId?: string): Promise<AIContactAnalysis> {
+  /** Lead analysis through the strict `contact_analyze` task (structured output, no JSON scraping). Falls back to a clearly labelled heuristic only if the call fails. */
+  async analyzeContact(contact: Contact, _modelId?: string): Promise<AIContactAnalysis> {
     try {
-      const selectedModel = this.getModelId(modelId);
-      console.log(`🧠 Enhanced Contact Analysis with ${selectedModel}`);
-
-      const systemMessage = {
-        role: 'system',
-        content: `You are an expert sales analyst using ${selectedModel} with advanced reasoning capabilities. Provide detailed, actionable insights about sales contacts that help close more deals. Use your enhanced reasoning to analyze patterns and provide nuanced recommendations.`
-      };
-
-      const userMessage = {
-        role: 'user',
-        content: `
-          Analyze this sales contact and provide a comprehensive assessment using advanced reasoning:
-          
-          Contact Information:
-          - Name: ${contact.name}
-          - Title: ${contact.title}
-          - Company: ${contact.company}
-          - Industry: ${contact.industry || 'Unknown'}
-          - Status: ${contact.status}
-          - Interest Level: ${contact.interestLevel}
-          - Sources: ${(contact.sources || []).join(', ')}
-          - Custom Fields: ${JSON.stringify(contact.customFields || {})}
-          - Notes: ${contact.notes || 'No notes'}
-          - Recent interactions: ${contact.lastConnected || 'None'}
-          
-          Using your advanced reasoning capabilities, provide a detailed analysis that includes:
-          1. A nuanced scoring explanation that considers subtle indicators
-          2. Pattern recognition from the available data
-          3. Strategic insights based on the contact's role and industry
-          4. Predictive recommendations for engagement
-          
-          Provide your response in the following JSON structure:
-          {
-            "score": <number between 0-100>,
-            "insights": ["insight1", "insight2", "insight3"],
-            "recommendations": ["recommendation1", "recommendation2"],
-            "riskFactors": ["risk1", "risk2"],
-            "reasoningPath": "explanation of how you arrived at this analysis",
-            "confidenceLevel": <number between 0-100>
-          }
-          
-          Base the score on advanced pattern recognition considering company size, industry trends, contact seniority, engagement level, data completeness, and subtle behavioral indicators.
-        `
-      };
-
-      const response = await this.makeGatewayRequest(
-        [systemMessage, userMessage],
-        'contact-analysis',
-        selectedModel,
-        { maxTokens: 1500, contact }
-      );
-
-      const analysis = parseAIJson(response);
+      const d = await aiFeatures.analyzeContact({ contactId: contact.id, record: contact });
       return {
-        score: Math.min(100, Math.max(0, analysis.score)),
-        insights: analysis.insights || [],
-        recommendations: analysis.recommendations || [],
-        riskFactors: analysis.riskFactors || [],
-        reasoningPath: analysis.reasoningPath,
-        confidenceLevel: analysis.confidenceLevel
+        score: Math.min(100, Math.max(0, Math.round(d.score))),
+        insights: d.summary ? [d.summary] : [],
+        recommendations: d.next_action ? [d.next_action] : [],
+        riskFactors: d.risks ?? [],
+        reasoningPath: d.summary,
       };
     } catch (error) {
       console.error('Enhanced contact analysis failed:', error);
@@ -709,7 +658,7 @@ Best regards,
     let score = 50;
     if (contact.interestLevel === 'hot') score += 30;
     if (contact.status === 'customer') score += 20;
-    if (contact.sources.includes('Referral')) score += 15;
+    if ((contact.sources || []).includes('Referral')) score += 15;
 
     return {
       score: Math.min(100, score),

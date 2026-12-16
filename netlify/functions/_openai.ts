@@ -381,6 +381,8 @@ export async function callerRole(header: string | undefined): Promise<string | n
 // --- tiny in-memory rate limit (per warm instance) ---
 const hits = new Map<string, number[]>();
 export function rateLimited(id: string, limit = 60, windowMs = 60_000) {
+  // Local test runs (one IP, many scripts) scale the limit; unset in production.
+  limit *= Math.max(1, Number(process.env.AI_RATE_LIMIT_MULTIPLIER) || 1);
   const now = Date.now();
   const arr = (hits.get(id) || []).filter((t) => now - t < windowMs);
   arr.push(now);

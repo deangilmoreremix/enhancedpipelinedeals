@@ -166,7 +166,7 @@ export const useButtonActions = ({
         return { success: true, data: { applied, suggestions, sources: research.sources, confidence: research.confidence } };
       } catch (error) {
         console.error('AI Auto-Enrich action failed:', error);
-        return { success: false, error: 'Failed to auto-enrich contact' };
+        return { success: false, error: error instanceof Error && error.message ? `Failed to auto-enrich contact: ${error.message}` : 'Failed to auto-enrich contact' };
       }
     },
 

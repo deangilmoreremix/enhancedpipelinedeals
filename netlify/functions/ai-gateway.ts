@@ -91,8 +91,8 @@ export const TASKS: Record<string, TaskDef> = {
   },
   deal_analyze: {
     tier: 'default',
-    jsonObject: true,
-    system: `${BASE} Analyze the deal. Return JSON with: insights[], risks[], recommendations[], suggestedNextSteps[], probability (0-100), confidence (0-100), notes.`,
+    system: `${BASE} Analyze the deal from CONTEXT: insights, risks, recommendations, suggestedNextSteps (most important first), probability (0-100 win chance), confidence (0-100) and notes (a short summary). Only state what the data supports.`,
+    schema: { name: 'deal_analysis', schema: obj({ insights: strArr, risks: strArr, recommendations: strArr, suggestedNextSteps: strArr, probability: num, confidence: num, notes: str }) },
   },
   deal_automation: {
     tier: 'default',
@@ -205,6 +205,16 @@ confidence is 0-100 for identity match + data reliability.`,
     tier: 'default',
     system: `${BASE} Assess deal risk from the contact and deal context: risk_score 0-100 (higher = riskier), the main reason, and the single best next action.`,
     schema: { name: 'deal_risk', schema: obj({ risk_score: num, reason: str, next_action: str }) },
+  },
+  buying_signals: {
+    tier: 'fast',
+    system: `${BASE} Read the contact in CONTEXT and list buying signals that the data itself supports: recent activity, content interests, budget indicators and timeline signals. Use only the data provided. Return an empty array for any category with no evidence; never invent signals.`,
+    schema: { name: 'buying_signals', schema: obj({ recentActivity: strArr, contentInterests: strArr, budgetIndicators: strArr, timelineSignals: strArr }) },
+  },
+  duplicate_check: {
+    tier: 'fast',
+    system: `${BASE} CONTEXT holds two contact records (contact1, contact2). Decide whether they are the same person. Give a brief analysis, a confidence from 0 to 1, and recommended_action: "merge" (same person), "keep_both" (different people or unclear) or "skip" (not enough data to compare).`,
+    schema: { name: 'duplicate_check', schema: obj({ analysis: str, confidence: num, recommended_action: { type: 'string', enum: ['merge', 'keep_both', 'skip'] } }) },
   },
   playbooks: {
     tier: 'default',

@@ -195,7 +195,7 @@ class AIFunctionOrchestrator {
               contactData = await loadServerRecord('contact', params.contactId);
             }
 
-            const result = await aiService.analyzeContact(contactData, 'quality');
+            const result = await aiService.analyzeContact(contactData);
 
             return {
               success: true,
@@ -340,26 +340,26 @@ class AIFunctionOrchestrator {
           const startTime = Date.now();
 
           try {
-            const { getEnhancedIntelligentAI } = await import('./enhancedIntelligentAIService');
-            const aiService = getEnhancedIntelligentAI();
-
             let dealData = params.dealData || {};
             if (!Object.keys(dealData).length && params.dealId) {
               dealData = await loadServerRecord('deal', params.dealId);
             }
-            const result = await aiService.generateDealSummary(dealData, 'quality');
+            // One strict `deal_analyze` call (summary, insights, recommendations, probability, confidence).
+            const { analyzeDealData } = await import('./aiFeatures');
+            const d = await analyzeDealData({ dealId: params.dealId ?? dealData.id, record: dealData });
 
             return {
               success: true,
               data: {
-                summary: result,
-                probability: dealData.probability || 50,
-                insights: await aiService.getInsights(dealData, 'quality'),
-                recommendations: await aiService.suggestNextActions(dealData, 'quality')
+                summary: d.notes,
+                probability: d.probability,
+                insights: d.insights,
+                risks: d.risks,
+                recommendations: d.recommendations.length ? d.recommendations : d.suggestedNextSteps,
               },
               metadata: {
                 executionTime: Date.now() - startTime,
-                confidence: 0.82
+                confidence: d.confidence / 100
               }
             };
           } catch (error) {

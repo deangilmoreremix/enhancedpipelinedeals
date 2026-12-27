@@ -35,6 +35,8 @@ export type AITask =
   | 'deal_strategy'
   | 'call_script'
   | 'deal_health'
+  | 'buying_signals'
+  | 'duplicate_check'
   | 'meeting_prep'
   | 'view_insights'
   | 'thread_summary';

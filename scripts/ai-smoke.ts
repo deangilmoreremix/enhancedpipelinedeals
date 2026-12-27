@@ -25,6 +25,8 @@ const context = { contact, deal, recent_activity: [{ type: 'call', description: 
 
 const inputs: Record<string, Record<string, unknown>> = {
   email_sentiment: { input: email },
+  buying_signals: { input: 'List the buying signals this contact data supports.', context },
+  duplicate_check: { input: 'Are these two contacts the same person?', context: { record: { contact1: { name: 'Dana Lee', email: 'dana@northwind.example' }, contact2: { name: 'Dana L.', email: 'dana@northwind.example' } } } },
   email_summary: { input: `From: dana@northwind.example\nSubject: Revised quote\n\n${email}` },
   transform_email: { input: `Action: shorten\n\nEmail:\n${email}` },
   lead_score: { input: 'Mode: SQL', context },

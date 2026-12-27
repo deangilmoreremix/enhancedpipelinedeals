@@ -1,34 +1,28 @@
 /**
- * Enhanced OpenAI Service with GPT-5 integration
- * Routes through secure AI Gateway and supports advanced features
+ * OpenAI-backed contact/deal helpers. Every method calls a strict gateway task (structured output, enforced schema)
+ * through src/services/aiFeatures.ts. There are no canned fallbacks: when the AI call fails the error propagates so the
+ * UI can show it instead of presenting invented output as an analysis.
  */
 
 import { Contact } from '../types/contact';
 import { AIContactAnalysis } from '../types/contact';
 import { getAIGatewayService } from './aiGatewayService';
-import { callAI, streamAI, parseAIJson } from './aiClient';
 import * as aiFeatures from './aiFeatures';
-import { getModelById, DEFAULT_MODEL_ID } from '../config/aiModels';
 
 interface OpenAIService {
   analyzeContact: (contact: Contact, modelId?: string) => Promise<AIContactAnalysis>;
   generateEmail: (contact: Contact, context?: string, modelId?: string) => Promise<string>;
-  getInsights: (contact: Contact, modelId?: string) => Promise<string[]>;
+  getInsights: (record: any, modelId?: string) => Promise<string[]>;
   generateDealSummary: (dealData: any, modelId?: string) => Promise<string>;
   suggestNextActions: (dealData: any, modelId?: string) => Promise<string[]>;
-  generatePsychologicalProfile: (contact: Contact, modelId?: string) => Promise<any>;
-  generateDetailedScoreAnalysis: (contact: Contact, modelId?: string) => Promise<any>;
-  generateStreamingAnalysis: (contact: Contact, onChunk?: (chunk: string) => void) => Promise<any>;
   isAvailable: () => Promise<boolean>;
 }
 
+/** A deal record (as opposed to a contact) has a stage / value and no email address of its own. */
+const looksLikeDeal = (r: any): boolean => !!r && (r.stage !== undefined || r.value !== undefined) && r.email === undefined;
+
 class EnhancedOpenAIService implements OpenAIService {
   private gateway = getAIGatewayService();
-  private defaultModel = DEFAULT_MODEL_ID;
-
-  private getModelId(modelId?: string): string {
-    return modelId || this.defaultModel;
-  }
 
   async isAvailable(): Promise<boolean> {
     try {
@@ -39,47 +33,19 @@ class EnhancedOpenAIService implements OpenAIService {
     }
   }
 
-  private async makeGatewayRequest(
-    messages: Array<{ role: string; content: string }>,
-    taskType: string,
-    modelId?: string,
-    options: any = {}
-  ): Promise<string> {
-    // Map this task onto a gateway tier; the server picks the concrete model.
-    const { contact, ...requestOptions } = options;
-    const model = getModelById(this.getModelId(modelId));
-    const deepTasks = ['detailed-score-analysis', 'psychological-profile', 'sales-coaching', 'objection-handling'];
-    const tier = model?.tier ?? (deepTasks.includes(taskType) ? 'deep' : 'default');
-
-    const result = await callAI('chat', {
-      messages: contact
-        ? [...messages, { role: 'user', content: `CONTACT (JSON):\n${JSON.stringify(contact)}` }]
-        : messages,
-      tier,
-      maxOutputTokens: requestOptions.maxTokens || model?.maxTokens,
-    });
-    if (!result.text) throw new Error('Empty response from AI service');
-    return result.text;
-  }
-
-  /** Lead analysis through the strict `contact_analyze` task (structured output, no JSON scraping). Falls back to a clearly labelled heuristic only if the call fails. */
+  /** `contact_analyze`: score, summary, next action and risks. */
   async analyzeContact(contact: Contact, _modelId?: string): Promise<AIContactAnalysis> {
-    try {
-      const d = await aiFeatures.analyzeContact({ contactId: contact.id, record: contact });
-      return {
-        score: Math.min(100, Math.max(0, Math.round(d.score))),
-        insights: d.summary ? [d.summary] : [],
-        recommendations: d.next_action ? [d.next_action] : [],
-        riskFactors: d.risks ?? [],
-        reasoningPath: d.summary,
-      };
-    } catch (error) {
-      console.error('Enhanced contact analysis failed:', error);
-      return this.generateFallbackAnalysis(contact);
-    }
+    const d = await aiFeatures.analyzeContact({ contactId: contact.id, record: contact });
+    return {
+      score: Math.min(100, Math.max(0, Math.round(d.score))),
+      insights: d.summary ? [d.summary] : [],
+      recommendations: d.next_action ? [d.next_action] : [],
+      riskFactors: d.risks ?? [],
+      reasoningPath: d.summary,
+    };
   }
 
-  /** Personalized email through the strict `email_compose` task. Returns "Subject: ...\n\nbody". Errors propagate: no canned email is substituted. */
+  /** `email_compose`: returns "Subject: ...\n\nbody". */
   async generateEmail(contact: Contact, context?: string, _modelId?: string): Promise<string> {
     const email = await aiFeatures.composeEmail(
       { contactId: contact.id, record: contact },
@@ -88,576 +54,26 @@ class EnhancedOpenAIService implements OpenAIService {
     return email.subject ? `Subject: ${email.subject}\n\n${email.body}` : email.body;
   }
 
-  async getInsights(contact: Contact, modelId?: string): Promise<string[]> {
-    try {
-      const selectedModel = this.getModelId(modelId);
-      console.log(`💡 Enhanced Insights Generation with ${selectedModel}`);
-
-      const model = getModelById(selectedModel);
-      const maxInsights = model?.family === 'GPT-5' ? 8 : 6; // Larger budget for the flagship tier
-
-      const systemMessage = {
-        role: 'system',
-        content: `You are a sales strategist using ${selectedModel} with advanced reasoning capabilities. Provide specific, actionable insights that sales teams can immediately implement. Use your enhanced reasoning to identify subtle patterns and opportunities.`
-      };
-
-      const userMessage = {
-        role: 'user',
-        content: `
-          Generate ${maxInsights} strategic insights about this sales contact using advanced reasoning:
-          
-          Contact: ${contact.name} - ${contact.title} at ${contact.company}
-          Status: ${contact.status}
-          Interest: ${contact.interestLevel}
-          Industry: ${contact.industry || 'Unknown'}
-          Sources: ${(contact.sources || []).join(', ')}
-          Recent interactions: ${contact.lastConnected || 'None'}
-          Custom data: ${JSON.stringify(contact.customFields || {})}
-          Notes: ${contact.notes || 'No notes'}
-          
-          Using your advanced reasoning capabilities:
-          1. Analyze patterns in their data that might not be immediately obvious
-          2. Consider industry-specific factors and trends
-          3. Evaluate their role's typical challenges and priorities
-          4. Identify subtle engagement indicators
-          5. Predict likely objections or concerns
-          6. Suggest strategic approaches based on their profile
-          
-          Provide insights as a JSON array of strings.
-          Focus on sales strategy, timing, approach recommendations, and hidden opportunities.
-          Each insight should be specific, actionable, and demonstrate deep understanding.
-        `
-      };
-
-      const response = await this.makeGatewayRequest(
-        [systemMessage, userMessage],
-        'insights-generation',
-        selectedModel,
-        { maxTokens: 1200 }
-      );
-
-      return parseAIJson(response);
-    } catch (error) {
-      console.error('Enhanced insights generation failed:', error);
-      return this.generateFallbackInsights(contact);
+  /** Insights for a deal (`deal_analyze`) or a contact (`contact_analyze`). */
+  async getInsights(record: any, _modelId?: string): Promise<string[]> {
+    if (looksLikeDeal(record)) {
+      const d = await aiFeatures.analyzeDealData({ dealId: record.id, record });
+      return [...d.insights, ...d.risks.map((r) => `Risk: ${r}`)];
     }
+    const d = await aiFeatures.analyzeContact({ contactId: record?.id, record });
+    return [d.summary, d.next_action ? `Next action: ${d.next_action}` : '', ...(d.risks ?? []).map((r) => `Risk: ${r}`)].filter(Boolean);
   }
 
-  async generateDealSummary(dealData: any, modelId?: string): Promise<string> {
-    try {
-      const selectedModel = this.getModelId(modelId);
-      console.log(`📋 Enhanced Deal Summary with ${selectedModel}`);
-
-      const systemMessage = {
-        role: 'system',
-        content: `You are a sales manager using ${selectedModel} with advanced reasoning capabilities. Create comprehensive, actionable deal summaries that help sales teams focus on what matters most. Use advanced reasoning to identify patterns and strategic insights.`
-      };
-
-      const userMessage = {
-        role: 'user',
-        content: `
-          Create a comprehensive deal summary using advanced reasoning:
-          
-          Deal: ${dealData.title}
-          Company: ${dealData.company}
-          Contact: ${dealData.contact}
-          Value: $${dealData.value?.toLocaleString()}
-          Stage: ${dealData.stage}
-          Probability: ${dealData.probability}%
-          Priority: ${dealData.priority}
-          Due Date: ${dealData.dueDate ? new Date(dealData.dueDate).toLocaleDateString() : 'Not set'}
-          Notes: ${dealData.notes || 'No notes'}
-          Last Activity: ${dealData.lastActivity || 'None'}
-          Tags: ${(dealData.tags || []).join(', ')}
-          
-          Using your advanced reasoning capabilities:
-          1. Analyze the deal's current position and trajectory
-          2. Identify hidden risks and opportunities
-          3. Consider competitive factors and market timing
-          4. Evaluate stakeholder engagement and influence
-          5. Assess timeline feasibility and resource requirements
-          6. Predict likely outcomes and contingencies
-          
-          Provide a clear, actionable summary highlighting:
-          - Executive summary (2-3 sentences)
-          - Key opportunities and competitive advantages
-          - Potential risks and mitigation strategies
-          - Critical next steps with timelines
-          - Resource requirements and stakeholder engagement needs
-          - Timeline considerations and milestone recommendations
-          
-          Format as a structured, easy-to-scan summary.
-        `
-      };
-
-      const response = await this.makeGatewayRequest(
-        [systemMessage, userMessage],
-        'deal-summary',
-        selectedModel,
-        { maxTokens: 1000 }
-      );
-
-      return response;
-    } catch (error) {
-      console.error('Enhanced deal summary failed:', error);
-      return this.generateFallbackDealSummary(dealData);
-    }
+  /** `deal_analyze` notes: a short written summary of where the deal stands. */
+  async generateDealSummary(dealData: any, _modelId?: string): Promise<string> {
+    const d = await aiFeatures.analyzeDealData({ dealId: dealData?.id, record: dealData }, 'Summarize this deal in 3-5 sentences: where it stands, key stakeholders, open risks.');
+    return d.notes;
   }
 
-  async suggestNextActions(dealData: any, modelId?: string): Promise<string[]> {
-    try {
-      const selectedModel = this.getModelId(modelId);
-      console.log(`🎯 Enhanced Next Actions with ${selectedModel}`);
-
-      const model = getModelById(selectedModel);
-      const maxActions = model?.family === 'GPT-5' ? 8 : 6; // Larger budget for the flagship tier
-
-      const systemMessage = {
-        role: 'system',
-        content: `You are a sales coach using ${selectedModel} with advanced reasoning capabilities. Suggest specific actions that sales teams can take immediately to advance deals. Use advanced reasoning to prioritize actions based on deal context and likelihood of success.`
-      };
-
-      const userMessage = {
-        role: 'user',
-        content: `
-          Suggest ${maxActions} strategic next actions for this deal using advanced reasoning:
-          
-          Deal: ${dealData.title}
-          Stage: ${dealData.stage}
-          Probability: ${dealData.probability}%
-          Value: $${dealData.value?.toLocaleString()}
-          Priority: ${dealData.priority}
-          Due Date: ${dealData.dueDate ? new Date(dealData.dueDate).toLocaleDateString() : 'Not set'}
-          Notes: ${dealData.notes || 'No notes'}
-          Last Activity: ${dealData.lastActivity || 'None'}
-          Company: ${dealData.company}
-          Contact: ${dealData.contact}
-          
-          Using your advanced reasoning capabilities:
-          1. Analyze the current deal dynamics and momentum
-          2. Consider the contact's role and decision-making power
-          3. Evaluate timing and competitive factors
-          4. Assess risk factors that need immediate attention
-          5. Identify the most impactful actions for this specific situation
-          6. Prioritize actions by likelihood of advancing the deal
-          
-          Provide ${maxActions} specific, actionable next steps as a JSON array of strings.
-          Focus on actions that will:
-          - Move the deal forward to the next stage
-          - Increase probability of closure
-          - Address any potential risks
-          - Maintain momentum and engagement
-          - Leverage the specific context of this deal
-          
-          Each action should be immediately actionable and include specific details.
-        `
-      };
-
-      const response = await this.makeGatewayRequest(
-        [systemMessage, userMessage],
-        'next-actions',
-        selectedModel,
-        { maxTokens: 1000 }
-      );
-
-      return parseAIJson(response);
-    } catch (error) {
-      console.error('Enhanced next actions failed:', error);
-      return this.generateFallbackNextActions(dealData);
-    }
-  }
-
-  async generatePsychologicalProfile(contact: Contact, modelId?: string): Promise<any> {
-    try {
-      const selectedModel = this.getModelId(modelId);
-      console.log(`🧠 Psychological Profile Generation with ${selectedModel}`);
-
-      const systemMessage = {
-        role: 'system',
-        content: `You are an expert sales psychologist using ${selectedModel} with advanced reasoning capabilities. Analyze contacts to understand their personality, communication preferences, and decision-making patterns. Use advanced reasoning to infer psychological traits from available data.`
-      };
-
-      const userMessage = {
-        role: 'user',
-        content: `
-          Generate a detailed psychological profile for this contact using advanced reasoning:
-          
-          Contact: ${contact.name}
-          Title: ${contact.title}
-          Company: ${contact.company}
-          Industry: ${contact.industry || 'Unknown'}
-          Status: ${contact.status}
-          Interest Level: ${contact.interestLevel}
-          Sources: ${contact.sources.join(', ')}
-          Notes: ${contact.notes || 'No notes'}
-          Last Connected: ${contact.lastConnected || 'Unknown'}
-          
-          Using your advanced reasoning capabilities:
-          1. Infer personality traits from their role and industry
-          2. Analyze communication preferences based on interaction patterns
-          3. Predict decision-making style from their position and context
-          4. Identify likely motivations and psychological triggers
-          5. Anticipate potential objections and resistance points
-          6. Assess their influence level within their organization
-          
-          Provide a comprehensive psychological profile in JSON format:
-          {
-            "personalityTraits": ["trait1", "trait2", "trait3"],
-            "communicationStyle": "formal|casual|technical|relationship-focused",
-            "decisionMakingStyle": "analytical|intuitive|consensus-driven|authoritative",
-            "motivations": ["motivation1", "motivation2"],
-            "potentialObjections": ["objection1", "objection2"],
-            "psychologicalTriggers": ["trigger1", "trigger2"],
-            "influenceLevel": "high|medium|low",
-            "riskTolerance": "high|medium|low",
-            "urgencyLevel": "immediate|planned|exploratory",
-            "generatedAt": "${new Date().toISOString()}",
-            "confidence": <number between 0-100>,
-            "reasoningPath": "explanation of the reasoning process"
-          }
-        `
-      };
-
-      const response = await this.makeGatewayRequest(
-        [systemMessage, userMessage],
-        'psychological-profile',
-        selectedModel,
-        { maxTokens: 1200 }
-      );
-
-      return parseAIJson(response);
-    } catch (error) {
-      console.error('Psychological profile generation failed:', error);
-      return this.generateFallbackProfile(contact);
-    }
-  }
-
-  async generateDetailedScoreAnalysis(contact: Contact, modelId?: string): Promise<any> {
-    try {
-      const selectedModel = this.getModelId(modelId);
-      console.log(`📊 Detailed Score Analysis with ${selectedModel} - Advanced Reasoning`);
-
-      const systemMessage = {
-        role: 'system',
-        content: `You are an expert sales strategist using ${selectedModel} with advanced reasoning and tool-calling capabilities. Analyze contacts using structured reasoning frameworks and provide actionable insights.
-
-AVAILABLE TOOLS:
-1. analyze_contact_profile - Deep psychological and behavioral analysis
-2. calculate_engagement_score - Quantitative engagement metrics
-3. predict_conversion_probability - Statistical conversion modeling
-4. identify_risk_factors - Risk assessment and mitigation
-5. suggest_optimization_actions - Actionable improvement recommendations
-
-Use these tools systematically to build a comprehensive analysis.`
-      };
-
-      const userMessage = {
-        role: 'user',
-        content: `Perform a comprehensive contact analysis using advanced reasoning and available tools:
-
-CONTACT DATA:
-- Name: ${contact.name}
-- Title: ${contact.title}
-- Company: ${contact.company}
-- Industry: ${contact.industry || 'Unknown'}
-- Status: ${contact.status}
-- Interest Level: ${contact.interestLevel}
-- Current AI Score: ${contact.aiScore || 'Not scored'}
-- Sources: ${contact.sources.join(', ')}
-- Custom Fields: ${JSON.stringify(contact.customFields || {})}
-- Notes: ${contact.notes || 'No notes'}
-- Last Connected: ${contact.lastConnected || 'Unknown'}
-
-ANALYSIS FRAMEWORK:
-1. Use analyze_contact_profile to understand psychological drivers
-2. Use calculate_engagement_score for quantitative assessment
-3. Use predict_conversion_probability for statistical modeling
-4. Use identify_risk_factors for risk mitigation
-5. Use suggest_optimization_actions for actionable recommendations
-
-Provide a structured analysis with:
-- Executive summary of contact potential
-- Detailed factor breakdown with weights and impacts
-- Risk assessment and mitigation strategies
-- Specific optimization recommendations
-- Predictive insights for next 30/60/90 days
-
-Format as structured JSON with clear reasoning paths.`
-      };
-
-      const response = await this.makeGatewayRequest(
-        [systemMessage, userMessage],
-        'detailed-score-analysis',
-        selectedModel,
-        {
-          maxTokens: 2000,
-          temperature: 0.3,
-          tools: this.getAnalysisTools(),
-          tool_choice: "auto"
-        }
-      );
-
-      return parseAIJson(response);
-    } catch (error) {
-      console.error('Advanced detailed score analysis failed:', error);
-      return this.generateFallbackScoreAnalysis(contact);
-    }
-  }
-
-  // Advanced tool definitions for enhanced reasoning
-  private getAnalysisTools() {
-    return [
-      {
-        type: "function",
-        function: {
-          name: "analyze_contact_profile",
-          description: "Perform deep psychological and behavioral analysis of contact",
-          parameters: {
-            type: "object",
-            properties: {
-              contactData: { type: "object" },
-              analysisDepth: { type: "string", enum: ["basic", "detailed", "comprehensive"] }
-            },
-            required: ["contactData"]
-          }
-        }
-      },
-      {
-        type: "function",
-        function: {
-          name: "calculate_engagement_score",
-          description: "Calculate quantitative engagement metrics",
-          parameters: {
-            type: "object",
-            properties: {
-              interactionHistory: { type: "array" },
-              timeFrame: { type: "string", enum: ["7d", "30d", "90d", "all"] }
-            },
-            required: ["interactionHistory"]
-          }
-        }
-      },
-      {
-        type: "function",
-        function: {
-          name: "predict_conversion_probability",
-          description: "Predict statistical conversion probability",
-          parameters: {
-            type: "object",
-            properties: {
-              contactProfile: { type: "object" },
-              historicalData: { type: "array" },
-              predictionHorizon: { type: "string", enum: ["30d", "60d", "90d"] }
-            },
-            required: ["contactProfile"]
-          }
-        }
-      },
-      {
-        type: "function",
-        function: {
-          name: "identify_risk_factors",
-          description: "Identify and assess risk factors",
-          parameters: {
-            type: "object",
-            properties: {
-              contactData: { type: "object" },
-              riskThreshold: { type: "string", enum: ["low", "medium", "high"] }
-            },
-            required: ["contactData"]
-          }
-        }
-      },
-      {
-        type: "function",
-        function: {
-          name: "suggest_optimization_actions",
-          description: "Suggest actionable optimization recommendations",
-          parameters: {
-            type: "object",
-            properties: {
-              currentScore: { type: "number" },
-              targetScore: { type: "number" },
-              timeFrame: { type: "string", enum: ["immediate", "short_term", "long_term"] }
-            },
-            required: ["currentScore"]
-          }
-        }
-      }
-    ];
-  }
-
-  // Advanced reasoning with streaming for real-time insights
-  async generateStreamingAnalysis(contact: Contact, onChunk?: (chunk: string) => void): Promise<any> {
-    try {
-      const selectedModel = this.getModelId();
-      console.log(`🌊 Streaming Analysis with ${selectedModel} - Advanced Reasoning`);
-
-      const systemMessage = {
-        role: 'system',
-        content: `You are an expert sales analyst using ${selectedModel} with advanced streaming reasoning capabilities. Provide real-time analysis with step-by-step reasoning that streams insights as you process them.
-
-STREAMING ANALYSIS FRAMEWORK:
-1. Initial Data Assessment (stream first insights)
-2. Pattern Recognition (stream identified patterns)
-3. Risk Analysis (stream risk factors as identified)
-4. Opportunity Identification (stream opportunities)
-5. Predictive Modeling (stream predictions)
-6. Action Recommendations (stream final recommendations)
-
-Use streaming to provide immediate value while building comprehensive analysis.`
-      };
-
-      const userMessage = {
-        role: 'user',
-        content: `Perform streaming analysis of this contact with real-time insights:
-
-CONTACT: ${contact.name} (${contact.title} at ${contact.company})
-INDUSTRY: ${contact.industry || 'Unknown'}
-STATUS: ${contact.status} | INTEREST: ${contact.interestLevel}
-SCORE: ${contact.aiScore || 'Not scored'}
-
-Begin streaming analysis immediately with initial assessment, then provide progressive insights.`
-      };
-
-      const response = await this.makeStreamingGatewayRequest(
-        [systemMessage, userMessage],
-        'streaming-analysis',
-        selectedModel,
-        onChunk
-      );
-
-      return parseAIJson(response);
-    } catch (error) {
-      console.error('Streaming analysis failed:', error);
-      return this.generateFallbackAnalysis(contact);
-    }
-  }
-
-  // Streaming request method for real-time responses (Responses API typed events via SSE)
-  private async makeStreamingGatewayRequest(
-    messages: Array<{ role: string; content: string }>,
-    taskType: string,
-    modelId?: string,
-    onChunk?: (chunk: string) => void
-  ): Promise<string> {
-    const model = getModelById(this.getModelId(modelId));
-    return streamAI({ messages, tier: model?.tier ?? 'default' }, (delta) => onChunk?.(delta));
-  }
-
-  // Fallback methods for when AI gateway is unavailable
-  private generateFallbackResponse(taskType: string, messages: any[]): string {
-    const contact = messages.find(m => m.content.includes('Contact:'));
-    
-    switch (taskType) {
-      case 'contact-analysis':
-        return JSON.stringify({
-          score: 60,
-          insights: ['Contact data available for analysis'],
-          recommendations: ['Schedule follow-up meeting'],
-          riskFactors: ['Limited AI analysis available'],
-          reasoningPath: 'Fallback analysis based on basic heuristics',
-          confidenceLevel: 40
-        });
-      case 'email-generation':
-        return `Subject: Following up on our conversation
-
-Hi there,
-
-I wanted to follow up on our previous discussion about your business needs.
-
-I believe our solution could provide value to your team. Would you be available for a brief call this week?
-
-Best regards,
-[Your Name]`;
-      default:
-        return 'AI analysis temporarily unavailable. Please try again later.';
-    }
-  }
-
-  private generateFallbackAnalysis(contact: Contact): AIContactAnalysis {
-    let score = 50;
-    if (contact.interestLevel === 'hot') score += 30;
-    if (contact.status === 'customer') score += 20;
-    if ((contact.sources || []).includes('Referral')) score += 15;
-
-    return {
-      score: Math.min(100, score),
-      insights: ['Fallback analysis based on available data'],
-      recommendations: ['Consider scheduling follow-up'],
-      riskFactors: ['Limited analysis available'],
-      reasoningPath: 'Basic heuristic analysis',
-      confidenceLevel: 40
-    };
-  }
-
-  private generateFallbackInsights(contact: Contact): string[] {
-    const insights = ['Follow up within 24 hours', 'Research company background'];
-    if (contact.interestLevel === 'hot') {
-      insights.push('High priority - immediate action required');
-    }
-    return insights;
-  }
-
-  private generateFallbackDealSummary(dealData: any): string {
-    return `## Deal Summary: ${dealData.title}
-
-**Company:** ${dealData.company}
-**Value:** $${dealData.value?.toLocaleString()}
-**Stage:** ${dealData.stage}
-**Probability:** ${dealData.probability}%
-
-Basic analysis available. Enhanced AI analysis temporarily unavailable.`;
-  }
-
-  private generateFallbackNextActions(dealData: any): string[] {
-    switch (dealData.stage) {
-      case 'qualification':
-        return ['Schedule discovery call', 'Send qualification questionnaire', 'Research decision makers'];
-      case 'proposal':
-        return ['Follow up on proposal', 'Schedule presentation meeting', 'Address concerns'];
-      case 'negotiation':
-        return ['Review contract terms', 'Schedule stakeholder meeting', 'Prepare alternatives'];
-      default:
-        return ['Schedule follow-up', 'Send relevant materials', 'Connect with stakeholders'];
-    }
-  }
-
-  private generateFallbackProfile(contact: Contact): any {
-    return {
-      personalityTraits: ['Professional', 'Goal-oriented'],
-      communicationStyle: 'formal',
-      decisionMakingStyle: 'analytical',
-      motivations: ['Business growth', 'Efficiency'],
-      potentialObjections: ['Cost', 'Implementation time'],
-      psychologicalTriggers: ['ROI', 'Case studies'],
-      influenceLevel: 'medium',
-      riskTolerance: 'medium',
-      urgencyLevel: 'planned',
-      generatedAt: new Date().toISOString(),
-      confidence: 40,
-      reasoningPath: 'Fallback profile based on role and industry patterns'
-    };
-  }
-
-  private generateFallbackScoreAnalysis(contact: Contact): any {
-    return {
-      score: contact.aiScore || 60,
-      narrative: `Basic analysis for ${contact.name}. Enhanced AI analysis temporarily unavailable.`,
-      keyFactors: [
-        {
-          factor: 'Basic Data Available',
-          impact: 'neutral',
-          weight: 50,
-          explanation: 'Standard contact information is available for analysis.'
-        }
-      ],
-      warningFlags: ['Enhanced analysis unavailable'],
-      opportunityFlags: ['Contact ready for engagement'],
-      recommendedActions: ['Schedule follow-up', 'Research company needs'],
-      generatedAt: new Date().toISOString(),
-      aiProvider: 'Fallback Analysis'
-    };
+  /** `deal_analyze` suggestedNextSteps, most important first. */
+  async suggestNextActions(dealData: any, _modelId?: string): Promise<string[]> {
+    const d = await aiFeatures.analyzeDealData({ dealId: dealData?.id, record: dealData }, 'What are the next best actions for this deal? Concrete and time-bound, most important first.');
+    return d.suggestedNextSteps;
   }
 }
 

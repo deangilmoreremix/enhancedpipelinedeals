@@ -4,7 +4,7 @@
  */
 
 import { Contact } from '../types/contact';
-import { getEnhancedIntelligentAI } from './enhancedIntelligentAIService';
+import * as aiFeatures from './aiFeatures';
 
 export interface DuplicateAnalysis {
   imported: Contact;
@@ -309,45 +309,14 @@ class ContactDuplicateService {
    * Get AI-powered duplicate analysis
    */
   private async getAIAnalysis(contact1: Contact, contact2: Contact): Promise<DuplicateAnalysis['aiInsights']> {
-    const aiService = getEnhancedIntelligentAI();
-
-    const prompt = `Analyze if these two contacts are the same person:
-
-Contact 1:
-- Name: ${contact1.name}
-- Email: ${contact1.email}
-- Company: ${contact1.company}
-- Title: ${contact1.title}
-- Phone: ${contact1.phone}
-
-Contact 2:
-- Name: ${contact2.name}
-- Email: ${contact2.email}
-- Company: ${contact2.company}
-- Title: ${contact2.title}
-- Phone: ${contact2.phone}
-
-Return JSON: {
-  "analysis": "brief explanation",
-  "confidence": 0-1,
-  "recommendedAction": "merge|keep_both|skip"
-}`;
-
-    try {
-      const response = await aiService.analyzeContact({ customPrompt: prompt }, 'quality');
-
-      return {
-        analysis: response.analysis || 'AI analysis completed',
-        confidence: response.confidence || 0.5,
-        recommendedAction: response.recommendedAction || 'keep_both'
-      };
-    } catch (error) {
-      return {
-        analysis: 'AI analysis unavailable',
-        confidence: 0.5,
-        recommendedAction: 'keep_both'
-      };
-    }
+    // Strict `duplicate_check` task. A failure rejects: the caller treats AI matching as optional and simply omits aiInsights.
+    const pick = (c: Contact) => ({ name: c.name, email: c.email, company: c.company, title: c.title, phone: c.phone });
+    const r = await aiFeatures.checkDuplicate(pick(contact1), pick(contact2));
+    return {
+      analysis: r.analysis,
+      confidence: Math.min(1, Math.max(0, r.confidence)),
+      recommendedAction: r.recommended_action
+    };
   }
 
   /**

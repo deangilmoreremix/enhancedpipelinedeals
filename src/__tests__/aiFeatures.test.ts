@@ -37,6 +37,8 @@ describe('aiFeatures: every feature calls its gateway task', () => {
     ['assessDealHealth', () => ai.assessDealHealth({ dealId: UUID }), 'deal_health'],
     ['prepareMeeting', () => ai.prepareMeeting({ dealId: UUID }, { title: 'Demo' }), 'meeting_prep'],
     ['analyzeView', () => ai.analyzeView({ totalDeals: 3 }), 'view_insights'],
+    ['findBuyingSignals', () => ai.findBuyingSignals({ record: { name: 'A' } }), 'buying_signals'],
+    ['checkDuplicate', () => ai.checkDuplicate({ name: 'A' }, { name: 'B' }), 'duplicate_check'],
     ['summarizeThread', () => ai.summarizeThread([{ from: 'a@b.c', body: 'hi' }]), 'thread_summary'],
     ['agentChat', () => ai.agentChat([{ role: 'user', content: 'hi' }], { personality: 'warm' }, { dealId: UUID }), 'agent_chat'],
   ];

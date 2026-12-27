@@ -21,30 +21,15 @@ export const useSmartAI = (): SmartAIHook => {
     setIsAnalyzing(true);
     
     try {
-      console.log(`🧠 Enhanced Smart AI: Analyzing ${contact.name} with priority ${priority}`);
-      
-      // Map priority to AI service priority
-      const aiPriority = priority === 'high' ? 'quality' : 
-                       priority === 'medium' ? 'quality' : 'speed';
-      
-      // Use enhanced intelligent AI service
-      const analysis = await intelligentAI.analyzeContact(contact, aiPriority);
-      
+      // Strict `contact_analyze` through the facade. A failure rejects so callers (e.g. "AI Score All") count it as failed
+      // instead of saving an invented score.
+      const analysis = await intelligentAI.analyzeContact(contact);
+
       return {
         score: analysis.score,
         insights: analysis.insights || [],
         recommendations: analysis.recommendations || [],
         riskFactors: analysis.riskFactors || []
-      };
-    } catch (error) {
-      console.error('Enhanced smart AI analysis failed:', error);
-      
-      // Fallback to basic analysis
-      return {
-        score: 60,
-        insights: ['Basic analysis available'],
-        recommendations: ['Schedule follow-up meeting'],
-        riskFactors: ['AI analysis temporarily unavailable']
       };
     } finally {
       setIsAnalyzing(false);

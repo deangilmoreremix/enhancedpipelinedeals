@@ -11,7 +11,7 @@ import * as ExcelJS from 'exceljs';
 import * as xml2js from 'xml2js';
 import * as yaml from 'js-yaml';
 import { getAIEnrichmentService } from './aiEnrichmentService';
-import { callAI } from './aiClient';
+import * as aiFeatures from './aiFeatures';
 
 export interface AIEnrichmentData {
   enrichedCompanyData?: {
@@ -302,28 +302,8 @@ class EnhancedContactImportService {
       if (options.analyzeBuyingSignals) {
         sourcesUsed.push('buying-signals');
 
-        const signalsPrompt = `Analyze buying signals for this contact:
-        Name: ${contact.name}
-        Title: ${contact.title}
-        Company: ${contact.company}
-        Industry: ${contact.industry}
-        Status: ${contact.status}
-        Interest Level: ${contact.interestLevel}
-
-        Return as JSON: {
-          "recentActivity": ["activity1", "activity2"],
-          "contentInterests": ["interest1", "interest2"],
-          "budgetIndicators": ["indicator1", "indicator2"],
-          "timelineSignals": ["signal1", "signal2"]
-        }`;
-
-        const signalsResult = await callAI<any>('chat', {
-          instructions: 'You analyze B2B buying signals. Respond with a single JSON object only; use only the data provided, and return empty arrays when there is no evidence.',
-          input: signalsPrompt,
-          json: true,
-          tier: 'fast',
-        } as any);
-        const signalsResponse: any = { buyingSignals: signalsResult.data };
+        const signals = await aiFeatures.findBuyingSignals({ record: contact });
+        const signalsResponse: any = { buyingSignals: signals };
 
         if (signalsResponse.buyingSignals) {
           enriched.buyingSignals = signalsResponse.buyingSignals;
@@ -342,10 +322,10 @@ class EnhancedContactImportService {
           industry: contact.industry,
           status: contact.status,
           interestLevel: contact.interestLevel
-        }, 'quality');
+        });
 
         // Update aiScore with analysis result
-        enriched.aiScore = analysis.score || 50;
+        if (typeof analysis.score === 'number') enriched.aiScore = analysis.score;
       }
 
       // Add enrichment metadata

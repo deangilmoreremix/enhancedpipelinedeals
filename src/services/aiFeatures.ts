@@ -48,6 +48,9 @@ export interface DealPrediction {
   factors: Array<{ factor: string; impact: 'positive' | 'negative' | 'neutral'; evidence: string }>;
   reasoning: string;
 }
+export interface DealAnalysis { insights: string[]; risks: string[]; recommendations: string[]; suggestedNextSteps: string[]; probability: number; confidence: number; notes: string }
+export interface BuyingSignals { recentActivity: string[]; contentInterests: string[]; budgetIndicators: string[]; timelineSignals: string[] }
+export interface DuplicateCheck { analysis: string; confidence: number; recommended_action: 'merge' | 'keep_both' | 'skip' }
 export interface DealHealth {
   health_score: number;
   summary: string;
@@ -169,6 +172,18 @@ export const predictDeal = (ref: RecordRef, horizon: '1week' | '1month' | '3mont
     factors: arr<DealPrediction['factors'][number]>(d.factors),
     reasoning: str(d.reasoning),
   }));
+export const analyzeDealData = (ref: RecordRef, prompt = 'Analyze this deal.') =>
+  structured<DealAnalysis>('deal_analyze', prompt, ref).then((d) => ({
+    insights: arr<string>(d.insights), risks: arr<string>(d.risks), recommendations: arr<string>(d.recommendations),
+    suggestedNextSteps: arr<string>(d.suggestedNextSteps), probability: num(d.probability), confidence: num(d.confidence), notes: str(d.notes),
+  }));
+export const findBuyingSignals = (ref: RecordRef) =>
+  structured<BuyingSignals>('buying_signals', 'List the buying signals this contact data supports.', ref).then((d) => ({
+    recentActivity: arr<string>(d.recentActivity), contentInterests: arr<string>(d.contentInterests),
+    budgetIndicators: arr<string>(d.budgetIndicators), timelineSignals: arr<string>(d.timelineSignals),
+  }));
+export const checkDuplicate = (contact1: unknown, contact2: unknown) =>
+  structured<DuplicateCheck>('duplicate_check', 'Are these two contacts the same person?', { record: { contact1, contact2 } });
 export const assessDealHealth = (ref: RecordRef) =>
   structured<DealHealth>('deal_health', 'Score the health of this deal.', ref).then((d) => ({
     summary: str(d.summary),
@@ -282,5 +297,5 @@ export const AI_FEATURE_TASKS = [
   'deal_goals', 'deal_assistant', 'contact_automation', 'deal_automation', 'sales_coach', 'playbooks', 'video_script',
   'enrichment', 'social_discovery', 'web_research', 'contact_public_enrichment', 'company_public_enrichment', 'workspace_chat',
   'email_sentiment', 'email_summary', 'agent_chat', 'deal_predict', 'deal_strategy', 'call_script',
-  'deal_health', 'meeting_prep', 'view_insights', 'thread_summary',
+  'deal_health', 'meeting_prep', 'view_insights', 'thread_summary', 'buying_signals', 'duplicate_check',
 ] as const;

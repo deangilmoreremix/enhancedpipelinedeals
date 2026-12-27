@@ -1,5 +1,3 @@
-import { useOpenAI } from './openaiService';
-import { IntelligentAIService } from './intelligentAIService';
 import { callAI } from './aiClient';
 import { initialsAvatar } from '../utils/avatar';
 import { supabase } from '../lib/core/supabaseClient';
@@ -87,12 +85,6 @@ export interface DealEnrichmentData {
 }
 
 class AIEnrichmentService {
-  private intelligentAI: IntelligentAIService;
-
-  constructor() {
-    this.intelligentAI = new IntelligentAIService();
-  }
-
   /**
    * Finds PUBLIC, professional information about a contact with the OpenAI Responses API `web_search`
    * tool (server-side via the Netlify gateway). Every returned field is backed by a cited source.

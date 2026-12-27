@@ -24,6 +24,8 @@ const APP = process.env.APP_URL || 'http://127.0.0.1:5173';
   check(/configured on the server/.test(tbl), 'settings AI reports the key as configured');
   await p.getByTestId('ai-endpoints').locator('summary').click();
   check(/\/api\/ai\/tasks\/deal_health/.test(await p.getByTestId('ai-endpoints').innerText()), 'settings AI lists the per-feature endpoints');
+  await p.getByTestId('ai-services').locator('summary').click();
+  check(/\/api\/ai\/embed/.test(await p.getByTestId('ai-services').innerText()) && /\/api\/sdr\/run/.test(await p.getByTestId('ai-services').innerText()), 'settings AI lists the other AI services');
   for (const tier of ['fast', 'default', 'deep']) {
     await p.getByTestId(`test-${tier}`).click();
     await p.getByRole('status').filter({ hasText: /OK ·/ }).first().waitFor({ timeout: 15000 }).catch(() => {});

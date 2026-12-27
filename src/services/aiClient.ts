@@ -268,14 +268,35 @@ export interface AITaskInfo {
   description: string;
 }
 
+export interface AIEndpointInfo {
+  id: string;
+  path: string;
+  methods: string[];
+  kind: 'gateway' | 'stream' | 'service';
+  request: string;
+  response: string;
+  streams: boolean;
+  needsDatabase: boolean;
+  description: string;
+}
+
 /** Base for the per-feature REST endpoints: POST {AI_TASKS_URL}/{task}[/stream], GET {AI_TASKS_URL} for the catalog. */
 export const AI_TASKS_URL: string = (import.meta as any).env?.VITE_AI_TASKS_URL || '/api/ai/tasks';
 
-/** Every AI feature the server exposes, with its endpoint path. */
-export async function listAITasks(signal?: AbortSignal): Promise<AITaskInfo[]> {
+async function fetchCatalog(signal?: AbortSignal): Promise<{ tasks: AITaskInfo[]; endpoints: AIEndpointInfo[] }> {
   const res = await fetch(AI_TASKS_URL, { headers: await authHeader(), signal });
   const body: any = await res.json().catch(() => ({}));
   if (!res.ok || body.ok === false) throw new AIGatewayError(body.error || res.statusText || 'AI task catalog request failed', res.status);
   if (!Array.isArray(body.tasks)) throw new AIGatewayError('AI task catalog is not available', res.status);
-  return body.tasks as AITaskInfo[];
+  return { tasks: body.tasks as AITaskInfo[], endpoints: Array.isArray(body.endpoints) ? (body.endpoints as AIEndpointInfo[]) : [] };
+}
+
+/** Every AI feature the server exposes, with its endpoint path. */
+export async function listAITasks(signal?: AbortSignal): Promise<AITaskInfo[]> {
+  return (await fetchCatalog(signal)).tasks;
+}
+
+/** The other AI endpoints (gateway, stream, embeddings, images, voice, email composer, SDR, autopilot, skills, workflow runs). */
+export async function listAIEndpoints(signal?: AbortSignal): Promise<AIEndpointInfo[]> {
+  return (await fetchCatalog(signal)).endpoints;
 }

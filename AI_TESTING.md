@@ -22,7 +22,7 @@ Every AI feature has its own REST endpoint (Netlify function `ai-tasks`), in add
 
 | Route | What it does |
 |---|---|
-| `GET /api/ai/tasks` | catalog: task, path, stream path, aliases, tier, structured/streamable, web search, description |
+| `GET /api/ai/tasks` | catalog: `tasks` (task, path, stream path, aliases, tier, structured/streamable, web search, description) and `endpoints` (the gateway, stream, embeddings, images, voice, email composer, SDR, autopilot, skills and workflow-run endpoints with methods, request/response shape, streaming and database needs) |
 | `POST /api/ai/tasks/{task}` | run one feature (task name or legacy alias; the path decides the task); same body and response as the gateway |
 | `POST /api/ai/tasks/{task}/stream` | server-sent events for free-text tasks (`delta` frames, then `{done}` and `[DONE]`); structured tasks return 400 |
 

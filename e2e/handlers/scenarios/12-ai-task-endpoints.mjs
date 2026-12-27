@@ -1,8 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { assert, callV2, readSSE, jsonOf } from '../lib/util.mjs';
 
 export const label = 'ai-tasks (one REST endpoint per AI feature)';
 
-export default async function ({ t, openai, loadFunction }) {
+export default async function ({ t, openai, loadFunction, REPO }) {
   const tasks = (await loadFunction('ai-tasks')).default;
   const { TASKS, ALIASES } = await loadFunction('ai-gateway');
   const U = (p) => `http://localhost/api/ai/tasks${p}`;
@@ -78,5 +80,28 @@ export default async function ({ t, openai, loadFunction }) {
     assert.match(lastResp().instructions, /SmartCRM/);
     const bad = await callV2(tasks, { url: U('/email_sentiment/stream'), body: { input: 'x' } });
     assert.equal(bad.status, 400);
+  });
+
+  await t('ai-tasks catalog also lists every other AI endpoint, and each one is served by a real function', async () => {
+    const j = await jsonOf(await callV2(tasks, { method: 'GET', url: U('') }));
+    assert.ok(Array.isArray(j.endpoints) && j.endpoints.length >= 10, 'endpoints listed');
+    assert.equal(new Set(j.endpoints.map((e) => e.id)).size, j.endpoints.length, 'unique ids');
+    const fnDir = path.join(REPO, 'netlify/functions');
+    const files = fs.readdirSync(fnDir).filter((f) => /\.(ts|js)$/.test(f));
+    const v1 = new Set(files.map((f) => f.replace(/\.(ts|js)$/, '')));
+    const served = new Set();
+    for (const f of files) {
+      const src = fs.readFileSync(path.join(fnDir, f), 'utf8');
+      for (const m of src.matchAll(/config\s*=\s*\{[^}]*path:\s*(\[[^\]]*\]|'[^']+')/g)) for (const q of m[1].matchAll(/'([^']+)'/g)) served.add(q[1].replace(/\/\*$/, ''));
+    }
+    const toml = fs.readFileSync(path.join(REPO, 'netlify.toml'), 'utf8');
+    for (const m of toml.matchAll(/^from\s*=\s*"([^"]+)"/gm)) if (m[1] !== '/*') served.add(m[1]);
+    for (const e of j.endpoints) {
+      const fn = e.path.match(/^\/\.netlify\/functions\/([\w-]+)$/);
+      assert.ok(fn ? v1.has(fn[1]) : served.has(e.path), `${e.id}: ${e.path} is not served by any function`);
+      assert.ok(e.methods.length && e.description && e.request && e.response, `${e.id}: documented`);
+      assert.ok(['gateway', 'stream', 'service'].includes(e.kind), `${e.id}: kind`);
+    }
+    for (const id of ['gateway', 'stream', 'embed', 'image', 'voice', 'compose-email', 'sdr-run', 'autopilot', 'skills', 'workflow-run']) assert.ok(j.endpoints.find((e) => e.id === id), id);
   });
 }

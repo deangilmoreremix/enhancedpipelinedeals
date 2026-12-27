@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { BTN_PRIMARY } from '../ui/buttonStyles';
-import { getAIStatus, listAITasks, testAITier, type AIStatus, type AITaskInfo } from '../../services/aiClient';
+import { getAIStatus, listAITasks, listAIEndpoints, testAITier, type AIStatus, type AITaskInfo, type AIEndpointInfo } from '../../services/aiClient';
 import { CARD, SectionHeader } from './settingsUi';
 
 type Tier = 'fast' | 'default' | 'deep';
@@ -12,6 +12,7 @@ export const AISettings: React.FC<{ canEdit?: boolean }> = ({ canEdit = true }) 
   const [status, setStatus] = useState<AIStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [endpoints, setEndpoints] = useState<AITaskInfo[]>([]);
+  const [services, setServices] = useState<AIEndpointInfo[]>([]);
   const [tests, setTests] = useState<Partial<Record<Tier, TestState>>>({});
 
   const load = useCallback(async () => {
@@ -20,6 +21,7 @@ export const AISettings: React.FC<{ canEdit?: boolean }> = ({ canEdit = true }) 
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { listAITasks().then(t => setEndpoints(Array.isArray(t) ? t : [])).catch(() => setEndpoints([])); }, []);
+  useEffect(() => { listAIEndpoints().then(e => setServices(Array.isArray(e) ? e : [])).catch(() => setServices([])); }, []);
 
   const test = async (tier: Tier) => {
     setTests(t => ({ ...t, [tier]: { busy: true } }));
@@ -77,6 +79,24 @@ export const AISettings: React.FC<{ canEdit?: boolean }> = ({ canEdit = true }) 
                     <td className="py-1 pr-3 font-mono">{e.path}{e.streamPath && <span className="text-gray-400"> (+ /stream)</span>}</td>
                     <td className="py-1 pr-3">{e.tier}</td>
                     <td className="py-1">{e.structured ? 'JSON' : 'text'}{e.webSearch ? ' + web' : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        )}
+        {services.length > 0 && (
+          <details className="mt-4" data-testid="ai-services">
+            <summary className="cursor-pointer text-sm font-medium">Other AI services ({services.length})</summary>
+            <table className="mt-2 w-full text-left text-xs">
+              <thead><tr className="text-gray-500"><th className="py-1 pr-3">Service</th><th className="py-1 pr-3">Endpoint</th><th className="py-1 pr-3">Methods</th><th className="py-1">Notes</th></tr></thead>
+              <tbody>
+                {services.map(e => (
+                  <tr key={e.id} className="border-t border-gray-100 align-top dark:border-gray-700" title={`${e.request} → ${e.response}`}>
+                    <td className="py-1 pr-3 font-medium">{e.id}</td>
+                    <td className="py-1 pr-3 font-mono">{e.path}</td>
+                    <td className="py-1 pr-3">{e.methods.join(', ')}</td>
+                    <td className="py-1">{e.description}{e.streams ? ' Streams (SSE).' : ''}{e.needsDatabase ? ' Needs the database.' : ''}</td>
                   </tr>
                 ))}
               </tbody>

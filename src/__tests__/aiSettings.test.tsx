@@ -5,14 +5,15 @@ import '@testing-library/jest-dom';
 const getAIStatus = jest.fn();
 const testAITier = jest.fn();
 const listAITasks = jest.fn();
-jest.mock('../services/aiClient', () => ({ getAIStatus: (...a: unknown[]) => getAIStatus(...a), testAITier: (...a: unknown[]) => testAITier(...a), listAITasks: (...a: unknown[]) => listAITasks(...a) }));
+const listAIEndpoints = jest.fn();
+jest.mock('../services/aiClient', () => ({ getAIStatus: (...a: unknown[]) => getAIStatus(...a), testAITier: (...a: unknown[]) => testAITier(...a), listAITasks: (...a: unknown[]) => listAITasks(...a), listAIEndpoints: (...a: unknown[]) => listAIEndpoints(...a) }));
 
 import AISettings from '../components/settings/AISettings';
 
 const tiers = { fast: { model: 'm-fast', effort: 'none' }, default: { model: 'm-def', effort: 'medium' }, deep: { model: 'm-deep', effort: 'high' } };
 
 describe('AI settings tab', () => {
-  beforeEach(() => { jest.clearAllMocks(); listAITasks.mockResolvedValue([]); });
+  beforeEach(() => { jest.clearAllMocks(); listAITasks.mockResolvedValue([]); listAIEndpoints.mockResolvedValue([]); });
 
   it('shows configured state, tier models and runs a connection test', async () => {
     getAIStatus.mockResolvedValue({ configured: true, tiers, tasks: 32 });
@@ -50,5 +51,19 @@ describe('AI settings tab', () => {
     expect(box).toHaveTextContent('/api/ai/tasks/deal_health');
     expect(box).toHaveTextContent('/api/ai/tasks/chat');
     expect(box).toHaveTextContent('+ /stream');
+  });
+
+  it('lists the other AI services (embeddings, voice, SDR ...) with their paths', async () => {
+    getAIStatus.mockResolvedValue({ configured: true, tiers, tasks: 2 });
+    listAIEndpoints.mockResolvedValue([
+      { id: 'embed', path: '/api/ai/embed', methods: ['POST'], kind: 'service', request: 'r', response: 's', streams: false, needsDatabase: true, description: 'Contact embeddings.' },
+      { id: 'sdr-run', path: '/api/sdr/run', methods: ['POST'], kind: 'service', request: 'r', response: 's', streams: true, needsDatabase: true, description: 'SDR agents.' },
+    ]);
+    render(<AISettings />);
+    const box = await screen.findByTestId('ai-services');
+    expect(box).toHaveTextContent('Other AI services (2)');
+    expect(box).toHaveTextContent('/api/ai/embed');
+    expect(box).toHaveTextContent('/api/sdr/run');
+    expect(box).toHaveTextContent('Streams (SSE)');
   });
 });

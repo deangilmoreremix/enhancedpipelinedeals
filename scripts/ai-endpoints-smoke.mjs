@@ -6,6 +6,7 @@ const post = (p, body) => fetch(BASE + p, { method: 'POST', headers: { 'Content-
 
 const cat = await (await fetch(`${BASE}/api/ai/tasks`)).json();
 check(cat.ok && cat.tasks.length >= 30, `catalog lists ${cat.tasks?.length} tasks`);
+check(Array.isArray(cat.endpoints) && cat.endpoints.length >= 10 && cat.endpoints.every((e) => e.path && e.methods?.length && e.description), `catalog lists ${cat.endpoints?.length} other AI endpoints`);
 check(cat.tasks.every((t) => t.path === `/api/ai/tasks/${t.task}` && t.description), 'every task has its own path and a description');
 
 for (const t of cat.tasks) {

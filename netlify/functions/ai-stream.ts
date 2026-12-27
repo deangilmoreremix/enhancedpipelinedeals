@@ -16,7 +16,7 @@
  *   {"error": "..."}
  */
 import { authorize, rateLimited, respondStreamEvents, CORS_HEADERS, RespondOptions } from './_openai';
-import { TASKS, clientTools, loadCrmContext, buildInput } from './ai-gateway';
+import { TASKS, clientTools, hasClientFunctionTools, loadCrmContext, buildInput } from './ai-gateway';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', ...CORS_HEADERS };
 const fail = (status: number, error: string) => new Response(JSON.stringify({ ok: false, error }), { status, headers: JSON_HEADERS });
@@ -59,7 +59,7 @@ export default async (req: Request): Promise<Response> => {
     toolChoice: body.toolChoice,
     include: tools.some((t) => t.type === 'web_search') ? ['web_search_call.action.sources'] : undefined,
     previousResponseId: typeof body.previousResponseId === 'string' ? body.previousResponseId : undefined,
-    store: body.store === true || typeof body.previousResponseId === 'string',
+    store: typeof body.store === 'boolean' ? body.store : (typeof body.previousResponseId === 'string' || hasClientFunctionTools(body.tools)) ? true : undefined,
     reasoningSummary: body.reasoningSummary === true,
   };
 

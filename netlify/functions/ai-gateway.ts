@@ -437,6 +437,12 @@ export function clientTools(tools: unknown): any[] | undefined {
     .map((t: any) => (t.type === 'function' ? { ...t, strict: t.strict === true } : t));
 }
 
+/**
+ * A response that calls a client function tool is continued with previous_response_id + a function_call_output item, and the
+ * API can only continue a *stored* response. So calls that offer the caller's own function tools are stored (store:false wins).
+ */
+export const hasClientFunctionTools = (tools: unknown): boolean => (clientTools(tools) ?? []).some((t: any) => t?.type === 'function');
+
 // Optional server-side CRM context: callers may send contactId / dealId and the gateway loads the rows
 // AS THE CALLER (anon key + the caller's JWT, so RLS applies) so prompts are grounded in rows the caller may see.
 export async function loadCrmContext(body: Obj, authHeader: string | undefined): Promise<Obj | undefined> {
@@ -551,7 +557,7 @@ export const handler: Handler = async (event) => {
     toolChoice: def.requireSearch ? 'required' : (body.toolChoice as any),
     include: def.webSearch ? ['web_search_call.action.sources'] : undefined,
     previousResponseId: typeof body.previousResponseId === 'string' ? body.previousResponseId : undefined,
-    store: body.store === true || typeof body.previousResponseId === 'string',
+    store: typeof body.store === 'boolean' ? body.store : (typeof body.previousResponseId === 'string' || hasClientFunctionTools(body.tools)) ? true : undefined,
   };
   // json_object mode requires the word "JSON" in the input/instructions (instructions mention it).
 

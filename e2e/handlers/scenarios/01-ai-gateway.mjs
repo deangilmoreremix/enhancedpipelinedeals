@@ -209,6 +209,17 @@ export default async function ({ t, openai, supa, loadFunction }) {
   await t('chat: store:true honoured; default store false', async () => {
     await call({ task: 'chat', input: 'x', store: true }); assert.equal(lastResp().store, true);
   });
+  await t('function tools are stored by default (the real API can only continue a stored response); store:false still wins', async () => {
+    const fn = { type: 'function', name: 'lookup', description: 'd', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } };
+    await call({ task: 'chat', input: 'x', tools: [fn] }); assert.equal(lastResp().store, true);
+    await call({ task: 'chat', input: 'x', tools: [fn], store: false }); assert.equal(lastResp().store, false);
+    await call({ task: 'chat', input: 'x', tools: [{ type: 'web_search' }] }); assert.equal(lastResp().store, false);
+  });
+  await t('json_object tasks: the input itself mentions JSON (OpenAI rejects json_object otherwise)', async () => {
+    await call({ task: 'social_discovery', input: 'find channels for Acme' });
+    assert.match(JSON.stringify(lastResp().input), /json/i);
+    assert.equal(lastResp().text.format.type, 'json_object');
+  });
   await t('client tools: flat function + web_search pass through, others dropped; function_call -> tool_calls', async () => {
     openai.script((b) => ({ toolCall: { call_id: 'call_1', name: 'lookup', arguments: { q: 'x' } } }));
     const tools = [{ type: 'function', name: 'lookup', description: 'd', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }, { type: 'web_search' }, { type: 'code_interpreter' }, { type: 'function', function: { name: 'old' } }];

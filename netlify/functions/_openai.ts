@@ -94,6 +94,12 @@ export function buildParams(opts: RespondOptions): Record<string, any> {
     };
   } else if (opts.jsonObject) {
     params.text = { format: { type: 'json_object' } };
+    // json_object mode is rejected unless the *input* mentions JSON (the instructions do not count).
+    const mentionsJson = (v: unknown): boolean => /json/i.test(typeof v === 'string' ? v : JSON.stringify(v ?? ''));
+    if (!mentionsJson(opts.input)) {
+      const hint = 'Respond with a single JSON object.';
+      params.input = typeof opts.input === 'string' ? `${opts.input}\n\n${hint}` : [...(opts.input as any[]), { role: 'user', content: hint }];
+    }
   }
   return params;
 }

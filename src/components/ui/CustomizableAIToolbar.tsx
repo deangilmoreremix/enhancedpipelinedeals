@@ -368,7 +368,6 @@ export const AIGoalsButton: React.FC<{
         <div
           data-testid="ai-goals-backdrop"
           className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-          onClick={e => e.stopPropagation()}
           onMouseDown={e => { if (e.target === e.currentTarget) setShowGoalsModal(false); }}
         >
           <div
@@ -560,6 +559,7 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
       {showCustomizeModal && (
         <div
           className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={e => e.stopPropagation()}
           onMouseDown={e => { if (e.target === e.currentTarget) setShowCustomizeModal(false); }}
         >
           <div

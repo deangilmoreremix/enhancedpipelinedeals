@@ -368,6 +368,7 @@ export const AIGoalsButton: React.FC<{
         <div
           data-testid="ai-goals-backdrop"
           className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={e => e.stopPropagation()}
           onMouseDown={e => { if (e.target === e.currentTarget) setShowGoalsModal(false); }}
         >
           <div
@@ -515,11 +516,11 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
 
         {/* Quick AI Actions Grid */}
         <div className="grid grid-cols-2 gap-1.5">
-          {customQuickActions.map((action, index) => {
+          {customQuickActions.map((action) => {
             const IconComponent = iconMap[action.icon as keyof typeof iconMap];
             return (
               <QuickAIButton
-                key={index}
+                key={action.toolName}
                 icon={IconComponent}
                 label={action.label}
                 toolName={action.toolName}

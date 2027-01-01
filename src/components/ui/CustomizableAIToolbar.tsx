@@ -479,6 +479,29 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
   const [showCustomizeModal, setShowCustomizeModal] = useState(false);
   const [customQuickActions, setCustomQuickActions] = useState(defaultQuickActions);
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
+  const customizeDialogRef = useRef<HTMLDivElement>(null);
+  const customizeOpenerRef = useRef<HTMLButtonElement>(null);
+
+  // Customize dialog keyboard behaviour (same approach as the AI Goals dialog): focus moves in, Esc closes only this
+  // dialog, and the board's document-level shortcuts never see keys typed inside it (they would otherwise open the
+  // focused deal on Enter or clear the board selection on Esc). Focus goes back to the opener on close.
+  useEffect(() => {
+    if (!showCustomizeModal) return undefined;
+    customizeDialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') return;
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowCustomizeModal(false);
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      customizeOpenerRef.current?.focus();
+    };
+  }, [showCustomizeModal]);
 
   const toggleQuickAction = (action: typeof defaultQuickActions[number]) => {
     setCustomQuickActions(prev =>
@@ -545,6 +568,7 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
               Add Custom AI Goals
             </button>
             <button
+              ref={customizeOpenerRef}
               onClick={() => setShowCustomizeModal(true)}
               className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
               title="Customize buttons"
@@ -563,10 +587,12 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
           onMouseDown={e => { if (e.target === e.currentTarget) setShowCustomizeModal(false); }}
         >
           <div
+            ref={customizeDialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Customize AI buttons"
-            className="bg-white dark:bg-gray-900 rounded-xl w-full max-w-md shadow-2xl"
+            className="bg-white dark:bg-gray-900 rounded-xl w-full max-w-md shadow-2xl outline-none"
           >
             <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Customize AI Buttons</h2>

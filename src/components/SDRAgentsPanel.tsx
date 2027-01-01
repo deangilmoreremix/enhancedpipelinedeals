@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { SDR_AGENTS } from "./sdr/sdrAgentsConfig";
+import { SDR_AGENTS, toBackendAgentId } from "./sdr/sdrAgentsConfig";
 import { SDRAgentConfigurator } from "./sdr/SDRAgentConfigurator";
 import { sdrPreferencesService } from "../services/sdrPreferencesService";
 import { SDRUserPreferences } from "../types/sdr-config";
@@ -70,7 +70,7 @@ export const SDRAgentsPanel: React.FC = () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          agentId: selectedAgentId,
+          agentId: toBackendAgentId(selectedAgentId),
           contactId,
           dealId: dealId || undefined
         })

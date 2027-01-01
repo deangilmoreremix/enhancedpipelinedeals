@@ -8,7 +8,7 @@ import type {
   SDRFilterOptions,
   SDRBatchOperation
 } from './types';
-import { SDR_AGENTS } from './sdrAgentsConfig';
+import { SDR_AGENTS, toBackendAgentId } from './sdrAgentsConfig';
 import { authedFetch } from '../../services/aiClient';
 
 // Interfaces moved to types.ts
@@ -78,7 +78,7 @@ export const useSDRAgents = () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          agentId,
+          agentId: toBackendAgentId(agentId),
           contactId,
           dealId: dealId || undefined
         })
@@ -200,7 +200,7 @@ export const useSDRAgents = () => {
   };
 
   const runBatchOperation = async (agentIds: string[], contactId: string, dealId?: string) => {
-    const batchOp: SDRBatchOperation = {
+    let current: SDRBatchOperation = {
       agentIds,
       contactId,
       dealId,
@@ -209,7 +209,15 @@ export const useSDRAgents = () => {
       progress: 0
     };
 
-    setBatchOperations(prev => [...prev, batchOp]);
+    setBatchOperations(prev => [...prev, current]);
+
+    // Each update replaces the stored object with a copy, so match on the reference we stored last.
+    const update = (patch: Partial<SDRBatchOperation>) => {
+      const previous = current;
+      const next = { ...previous, ...patch };
+      current = next;
+      setBatchOperations(prev => prev.map(op => (op === previous ? next : op)));
+    };
 
     try {
       const results: SDRRunResponse[] = [];
@@ -218,27 +226,14 @@ export const useSDRAgents = () => {
         const result = await runAgent(agentId, contactId, dealId);
         results.push(result);
 
-        // Update progress
-        setBatchOperations(prev =>
-          prev.map(op =>
-            op === batchOp ? { ...op, results: [...results], progress: ((i + 1) / agentIds.length) * 100 } : op
-          )
-        );
+        update({ results: [...results], progress: ((i + 1) / agentIds.length) * 100 });
       }
 
-      setBatchOperations(prev =>
-        prev.map(op =>
-          op === batchOp ? { ...op, status: 'completed', results, progress: 100 } : op
-        )
-      );
+      update({ status: 'completed', results, progress: 100 });
 
       return results;
     } catch (error) {
-      setBatchOperations(prev =>
-        prev.map(op =>
-          op === batchOp ? { ...op, status: 'failed' } : op
-        )
-      );
+      update({ status: 'failed' });
       throw error;
     }
   };

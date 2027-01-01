@@ -125,6 +125,16 @@ const defaultQuickActions = [
   { icon: 'TrendingUp', label: 'Insights', toolName: 'businessIntelligence', variant: 'secondary' }
 ];
 
+// Every quick action the toolbar can show (all of these toolNames are handled by toolMapping above).
+const availableQuickActions = [
+  ...defaultQuickActions,
+  { icon: 'AlertTriangle', label: 'Deal Risk', toolName: 'dealRiskAssessment', variant: 'secondary' },
+  { icon: 'Navigation', label: 'Next Action', toolName: 'nextBestAction', variant: 'secondary' },
+  { icon: 'FileText', label: 'Proposal', toolName: 'proposalGeneration', variant: 'secondary' },
+  { icon: 'Heart', label: 'Health Score', toolName: 'companyHealthScoring', variant: 'secondary' },
+  { icon: 'Target', label: 'Opportunities', toolName: 'opportunityIdentification', variant: 'secondary' }
+];
+
 const QuickAIButton: React.FC<QuickAIButtonProps> = ({
   icon: IconComponent,
   label,
@@ -469,6 +479,41 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
   const [showCustomizeModal, setShowCustomizeModal] = useState(false);
   const [customQuickActions, setCustomQuickActions] = useState(defaultQuickActions);
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
+  const customizeDialogRef = useRef<HTMLDivElement>(null);
+  const customizeOpenerRef = useRef<HTMLButtonElement>(null);
+  const addGoalsOpenerRef = useRef<HTMLButtonElement>(null);
+  // Which button opened the dialog, so focus goes back to that one (read at close time, not captured, because the
+  // node itself can be replaced while the dialog is open).
+  const openedFromRef = useRef<'settings' | 'goals'>('settings');
+
+  // Customize dialog keyboard behaviour (same approach as the AI Goals dialog): focus moves in, Esc closes only this
+  // dialog, and the board's document-level shortcuts never see keys typed inside it (they would otherwise open the
+  // focused deal on Enter or clear the board selection on Esc). Focus goes back to the opener on close.
+  useEffect(() => {
+    if (!showCustomizeModal) return undefined;
+    customizeDialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') return;
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowCustomizeModal(false);
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      (openedFromRef.current === 'goals' ? addGoalsOpenerRef : customizeOpenerRef).current?.focus();
+    };
+  }, [showCustomizeModal]);
+
+  const toggleQuickAction = (action: typeof defaultQuickActions[number]) => {
+    setCustomQuickActions(prev =>
+      prev.some(a => a.toolName === action.toolName)
+        ? prev.filter(a => a.toolName !== action.toolName)
+        : availableQuickActions.filter(a => a.toolName === action.toolName || prev.some(p => p.toolName === a.toolName))
+    );
+  };
 
   return (
     <>
@@ -497,11 +542,11 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
 
         {/* Quick AI Actions Grid */}
         <div className="grid grid-cols-2 gap-1.5">
-          {customQuickActions.map((action, index) => {
+          {customQuickActions.map((action) => {
             const IconComponent = iconMap[action.icon as keyof typeof iconMap];
             return (
               <QuickAIButton
-                key={index}
+                key={action.toolName}
                 icon={IconComponent}
                 label={action.label}
                 toolName={action.toolName}
@@ -520,14 +565,16 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
         {showCustomizeButton && (
           <div className="flex items-center justify-between">
             <button
-              onClick={() => setShowCustomizeModal(true)}
+              ref={addGoalsOpenerRef}
+              onClick={() => { openedFromRef.current = 'goals'; setShowCustomizeModal(true); }}
               className="flex-1 flex items-center justify-center py-2 px-3 bg-gradient-to-r from-indigo-50 to-purple-50 text-indigo-700 rounded-lg hover:from-indigo-100 hover:to-purple-100 text-sm font-medium transition-all duration-200 border border-indigo-200/50 shadow-sm border-dashed mr-2"
             >
               <Plus size={14} className="mr-2" />
               Add Custom AI Goals
             </button>
             <button
-              onClick={() => setShowCustomizeModal(true)}
+              ref={customizeOpenerRef}
+              onClick={() => { openedFromRef.current = 'settings'; setShowCustomizeModal(true); }}
               className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
               title="Customize buttons"
             >
@@ -536,6 +583,61 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
           </div>
         )}
       </div>
+
+      {/* Customize Modal */}
+      {showCustomizeModal && (
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          onClick={e => e.stopPropagation()}
+          onMouseDown={e => { if (e.target === e.currentTarget) setShowCustomizeModal(false); }}
+        >
+          <div
+            ref={customizeDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Customize AI buttons"
+            className="bg-white dark:bg-gray-900 rounded-xl w-full max-w-md shadow-2xl outline-none"
+          >
+            <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Customize AI Buttons</h2>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                onClick={() => setShowCustomizeModal(false)}
+                className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-2">
+              {availableQuickActions.map(action => {
+                const IconComponent = iconMap[action.icon];
+                return (
+                  <label key={action.toolName} className="flex items-center space-x-3 text-sm text-gray-800 dark:text-gray-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customQuickActions.some(a => a.toolName === action.toolName)}
+                      onChange={() => toggleQuickAction(action)}
+                    />
+                    <IconComponent size={14} />
+                    <span>{action.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex justify-end p-6 border-t border-gray-200 dark:border-gray-700">
+              <button
+                type="button"
+                onClick={() => setShowCustomizeModal(false)}
+                className="px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-500 text-white rounded-lg text-sm font-medium"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Voice Assistant */}
       <VoiceAssistant

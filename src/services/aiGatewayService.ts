@@ -85,7 +85,9 @@ class AIGatewayService {
       return { status: 'healthy', providers: ['openai'] };
     } catch (error: any) {
       const status = error instanceof AIGatewayError ? error.status : undefined;
-      if (status === 401) return { status: 'down', providers: [], error: 'Gateway rejected credentials (401)' };
+      // The gateway answers a signed-out caller with exactly "Unauthorized"; any other 401 message comes from the provider.
+      if (status === 401 && error?.message === 'Unauthorized') return { status: 'down', providers: [], error: 'Sign in to use AI features' };
+      if (status === 401) return { status: 'down', providers: [], error: error?.message || 'AI provider rejected the server credentials' };
       return { status: 'degraded', providers: [], error: error?.message || 'Gateway unavailable' };
     }
   }

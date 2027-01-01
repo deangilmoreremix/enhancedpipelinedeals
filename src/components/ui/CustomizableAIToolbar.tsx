@@ -481,6 +481,10 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
   const customizeDialogRef = useRef<HTMLDivElement>(null);
   const customizeOpenerRef = useRef<HTMLButtonElement>(null);
+  const addGoalsOpenerRef = useRef<HTMLButtonElement>(null);
+  // Which button opened the dialog, so focus goes back to that one (read at close time, not captured, because the
+  // node itself can be replaced while the dialog is open).
+  const openedFromRef = useRef<'settings' | 'goals'>('settings');
 
   // Customize dialog keyboard behaviour (same approach as the AI Goals dialog): focus moves in, Esc closes only this
   // dialog, and the board's document-level shortcuts never see keys typed inside it (they would otherwise open the
@@ -499,7 +503,7 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
     document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
-      customizeOpenerRef.current?.focus();
+      (openedFromRef.current === 'goals' ? addGoalsOpenerRef : customizeOpenerRef).current?.focus();
     };
   }, [showCustomizeModal]);
 
@@ -561,7 +565,8 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
         {showCustomizeButton && (
           <div className="flex items-center justify-between">
             <button
-              onClick={() => setShowCustomizeModal(true)}
+              ref={addGoalsOpenerRef}
+              onClick={() => { openedFromRef.current = 'goals'; setShowCustomizeModal(true); }}
               className="flex-1 flex items-center justify-center py-2 px-3 bg-gradient-to-r from-indigo-50 to-purple-50 text-indigo-700 rounded-lg hover:from-indigo-100 hover:to-purple-100 text-sm font-medium transition-all duration-200 border border-indigo-200/50 shadow-sm border-dashed mr-2"
             >
               <Plus size={14} className="mr-2" />
@@ -569,7 +574,7 @@ export const CustomizableAIToolbar: React.FC<CustomizableAIToolbarProps> = ({
             </button>
             <button
               ref={customizeOpenerRef}
-              onClick={() => setShowCustomizeModal(true)}
+              onClick={() => { openedFromRef.current = 'settings'; setShowCustomizeModal(true); }}
               className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
               title="Customize buttons"
             >
